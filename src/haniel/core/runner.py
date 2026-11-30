@@ -549,6 +549,7 @@ class ServiceRunner:
         self._poll_wakeup = threading.Event()
         self._startup_starts = _StartupStarts()
         self._restart_suppressed: set[str] = set()
+        self._dependency_skipped: set[str] = set()
         self._restart_lock = threading.Lock()
 
         # MCP server (lazy initialized)
@@ -1497,7 +1498,12 @@ class ServiceRunner:
         if unready:
             if self._stop_event.is_set():
                 return
-            logger.error("%s skipped: dependency %s failed", name, ", ".join(unready))
+            logger.error(
+                "%s skipped: dependency %s not ready; will start when it becomes ready",
+                name,
+                ", ".join(unready),
+            )
+            self._remember_dependency_skip(name)
             startup_report_errors.setdefault(repo_name, []).append(
                 f"service start skipped for {name}: dependency "
                 f"{', '.join(unready)} failed"
@@ -2131,6 +2137,42 @@ class ServiceRunner:
     def _on_service_ready(self, name: str) -> None:
         """Called when a service becomes ready."""
         logger.info(f"Service {name} is ready")
+        self._schedule_dependents_skipped_for(name)
+
+    def _remember_dependency_skip(self, name: str) -> None:
+        with self._restart_lock:
+            self._dependency_skipped.add(name)
+
+    def _schedule_dependents_skipped_for(self, ready_name: str) -> None:
+        """Queue a start for services skipped because ``ready_name`` was not ready.
+
+        A service stays remembered until every enabled dependency is running
+        and ready; the polling loop performs the actual start.
+        """
+        with self._restart_lock:
+            skipped = sorted(self._dependency_skipped)
+        if not skipped:
+            return
+        enabled = self._snapshot_config_state().enabled_services
+        for name in skipped:
+            if name not in enabled:
+                with self._restart_lock:
+                    self._dependency_skipped.discard(name)
+                continue
+            dependencies = [d for d in enabled[name].after if d in enabled]
+            if ready_name not in dependencies:
+                continue
+            if not all(self._is_ready_now(d) for d in dependencies):
+                continue
+            with self._restart_lock:
+                self._dependency_skipped.discard(name)
+            logger.info("Dependencies of %s are ready; scheduling its start", name)
+            self._schedule_restart(name, 0)
+
+    def _is_ready_now(self, name: str) -> bool:
+        return self.process_manager.is_running(
+            name
+        ) and self.process_manager.wait_for_ready(name, timeout=0.05)
 
     def _record_start_failure(self, name: str, reason: str) -> None:
         """Record a pre-process start failure and schedule retry via backoff."""
@@ -3833,8 +3875,12 @@ class ServiceRunner:
             unready = self._unready_dependencies(service, snapshot.enabled_services)
             if unready:
                 logger.error(
-                    "%s skipped: dependency %s failed", service, ", ".join(unready)
+                    "%s skipped: dependency %s not ready; "
+                    "will start when it becomes ready",
+                    service,
+                    ", ".join(unready),
                 )
+                self._remember_dependency_skip(service)
                 skipped_starts[service] = unready
                 continue
 

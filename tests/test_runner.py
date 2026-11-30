@@ -3811,7 +3811,7 @@ class TestStartupDependencyWait:
             runner.process_manager.stop_all(timeout=5)
 
         assert "api" not in started
-        assert "api skipped: dependency db failed" in caplog.text
+        assert "api skipped: dependency db not ready" in caplog.text
 
     def test_dependency_not_ready_in_time_skips_dependent(
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture
@@ -3831,7 +3831,7 @@ class TestStartupDependencyWait:
             runner.process_manager.stop_all(timeout=5)
 
         assert "api" not in started
-        assert "api skipped: dependency db failed" in caplog.text
+        assert "api skipped: dependency db not ready" in caplog.text
 
     def test_restart_after_pull_waits_for_dependency_and_skips_on_failure(
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture
@@ -3857,7 +3857,72 @@ class TestStartupDependencyWait:
             runner.process_manager.stop_all(timeout=5)
 
         start.assert_not_called()
-        assert "api skipped: dependency db failed" in caplog.text
+        assert "api skipped: dependency db not ready" in caplog.text
+
+    LATE_READY_CODE = (
+        "import time; time.sleep(2); print('READY', flush=True); time.sleep(60)"
+    )
+
+    @staticmethod
+    def _wait_until_started(runner: ServiceRunner, name: str) -> bool:
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            runner._process_pending_restarts()
+            if runner.process_manager.is_running(name):
+                return True
+            time.sleep(0.1)
+        return False
+
+    def test_startup_skipped_dependent_starts_after_late_ready(self, tmp_path: Path):
+        config = HanielConfig(
+            repos={},
+            services={
+                "db": _python_service(
+                    self.LATE_READY_CODE, ready="log:READY", ready_timeout=1
+                ),
+                "api": _python_service(after=["db"]),
+            },
+        )
+        runner = ServiceRunner(config, config_dir=tmp_path)
+        try:
+            runner.start_services()
+            assert not runner.process_manager.is_running("api")
+
+            assert self._wait_until_started(runner, "api")
+        finally:
+            runner.process_manager.stop_all(timeout=5)
+
+    def test_restart_after_pull_skipped_dependent_starts_after_late_ready(
+        self, tmp_path: Path
+    ):
+        config = HanielConfig(
+            repos={},
+            services={
+                "db": _python_service(
+                    self.LATE_READY_CODE, ready="log:READY", ready_timeout=1
+                ),
+                "api": _python_service(after=["db"]),
+            },
+        )
+        runner = ServiceRunner(config, config_dir=tmp_path)
+        runner.process_manager.start_service(
+            "db",
+            config.services["db"],
+            ready_timeout=1,
+            on_ready=lambda: runner._on_service_ready("db"),
+        )
+        try:
+            with (
+                patch.object(runner, "execute_repo_hook", return_value=True),
+                patch.object(runner, "execute_hook", return_value=True),
+                pytest.raises(StableDeploymentError, match="skipped"),
+            ):
+                runner._restart_after_pull_legacy("app", ["api"])
+            assert not runner.process_manager.is_running("api")
+
+            assert self._wait_until_started(runner, "api")
+        finally:
+            runner.process_manager.stop_all(timeout=5)
 
 
 class TestPollingSchedule:
