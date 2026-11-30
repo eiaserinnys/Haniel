@@ -523,7 +523,7 @@ class Finalizer:
             f"[Service]\nType=simple\nUser={self._systemd_install_user()}\n"
             f"WorkingDirectory={working_dir}\n"
             f"ExecStart={self._systemd_exec_start()}{env_lines}\n"
-            f"Restart=always\nRestartSec=5\n\n"
+            f"Restart=always\nRestartSec=5\nOOMPolicy=continue\n\n"
             f"[Install]\nWantedBy=multi-user.target\n"
         )
 
