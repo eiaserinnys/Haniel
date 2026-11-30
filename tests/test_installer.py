@@ -597,6 +597,18 @@ class TestFinalizer:
             assert "ExecStart=" in unit
             assert "WantedBy=multi-user.target" in unit
 
+    def test_generate_systemd_unit_keeps_running_after_oom_kill(self, finalizer_config):
+        """OOMPolicy=continue keeps one OOM-killed child from stopping the unit."""
+        from haniel.installer.finalize import Finalizer
+        from haniel.installer.state import InstallState
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            finalizer = Finalizer(finalizer_config, Path(tmpdir), InstallState())
+            unit = finalizer._generate_systemd_unit(finalizer_config.install.service)
+
+        service_section = unit.split("[Service]")[1].split("[Install]")[0]
+        assert "OOMPolicy=continue" in service_section.splitlines()
+
     @patch("subprocess.run")
     @patch("haniel.installer.finalize.Path.write_text")
     @patch("haniel.installer.finalize.shutil.which")
