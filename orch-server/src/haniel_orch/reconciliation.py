@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Awaitable, Callable
 
 from .event_store import EventStore
@@ -11,7 +12,7 @@ Broadcast = Callable[[dict], Awaitable[None]]
 
 
 class RepoReconciler:
-    """Repair only non-retry stale Pending rows from observed Git truth."""
+    """Reconcile deploy rows with observed Git truth."""
 
     def __init__(
         self,
@@ -59,4 +60,11 @@ class RepoReconciler:
                     "status": DeployStatus.REJECTED.value,
                     "node_id": msg.node_id,
                 }
+            )
+        if re.fullmatch(r"[0-9a-f]{40}", msg.local_head):
+            await self._store.create_served_baseline(
+                node_id=msg.node_id,
+                repo=msg.repo,
+                branch=msg.branch,
+                local_head=msg.local_head,
             )
