@@ -119,7 +119,7 @@ class SelfUpdatePrestager:
         terminate_process_tree: TerminateProcessTree = _default_terminate_process_tree,
     ) -> None:
         self.config_dir = Path(config_dir).resolve()
-        self.base_python = base_python or _base_python()
+        self.base_python = base_python
         self.helper_path = helper_path or (
             Path(__file__).resolve().parents[3] / "scripts" / "haniel_atomic_release.py"
         )
@@ -370,8 +370,19 @@ class SelfUpdatePrestager:
         self, repo: RepoConfig, target_commit: str, release_root: Path
     ) -> list[str]:
         source = _resolve_config_path(self.config_dir, repo.path)
+        base_python = self.base_python
+        if base_python is None:
+            configured_python = _read_runner_config(self.config_dir).get("PYTHON_BIN")
+            if configured_python:
+                base_python = _resolve_config_path(self.config_dir, configured_python)
+                if not base_python.is_file():
+                    raise SelfUpdatePrestageError(
+                        f"configured PYTHON_BIN is not a file: {base_python}"
+                    )
+            else:
+                base_python = _base_python()
         return [
-            str(self.base_python),
+            str(base_python),
             str(self.helper_path),
             "prepare",
             "--no-switch",
@@ -382,7 +393,7 @@ class SelfUpdatePrestager:
             "--release-root",
             str(release_root),
             "--bootstrap-python",
-            str(self.base_python),
+            str(base_python),
             "--result-json",
             str(self.result_path),
         ]
