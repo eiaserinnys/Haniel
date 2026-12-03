@@ -18,6 +18,7 @@ from haniel.config import RepoConfig
 from haniel.core.self_update_prestage import (
     SelfUpdatePrestageError,
     SelfUpdatePrestager,
+    _base_python,
 )
 
 
@@ -105,6 +106,8 @@ def test_prepare_uses_exact_target_sanitized_env_and_logs_steps(
 
     command = captured["command"]
     assert command[1:4] == [str(prestager.helper_path), "prepare", "--no-switch"]
+    assert command[0] == str(_base_python())
+    assert command[command.index("--bootstrap-python") + 1] == str(_base_python())
     assert command[command.index("--target-commit") + 1] == TARGET
     assert result.target_commit == TARGET
     assert result.prepared_release == release_root / "releases" / TARGET[:12]
@@ -116,6 +119,29 @@ def test_prepare_uses_exact_target_sanitized_env_and_logs_steps(
     assert "NODE_CHANNEL_SERIALIZATION_MODE" not in env
     assert "NODE_UNIQUE_ID" not in env
     assert "release_ready" in caplog.text
+
+
+def test_prepare_uses_runner_config_python(tmp_path: Path) -> None:
+    python = tmp_path / "python"
+    python.touch()
+    python.chmod(0o755)
+    release_root = tmp_path / "releases-root"
+    commands: list[list[str]] = []
+
+    def popen(command, **_kwargs):
+        commands.append(command)
+        _ready_result(tmp_path, release_root)
+        return _FinishedProcess()
+
+    prestager = SelfUpdatePrestager(tmp_path, popen_factory=popen)
+    (tmp_path / "haniel-runner.conf").write_text(
+        "HANIEL_RELEASE_ROOT=releases-root\nPYTHON_BIN=python\n", encoding="utf-8"
+    )
+    prestager.prepare(_repo(), target_commit=TARGET, timeout=30)
+
+    command = commands[0]
+    assert command[0] == str(python.resolve())
+    assert command[command.index("--bootstrap-python") + 1] == str(python.resolve())
 
 
 def test_freeze_target_fetches_without_advancing_source_checkout(
