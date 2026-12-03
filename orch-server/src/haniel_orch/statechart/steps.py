@@ -68,6 +68,44 @@ _INSERT_REQUEST = """INSERT OR IGNORE INTO deploy_events
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
 
 
+async def create_served_baseline(
+    db: aiosqlite.Connection,
+    *,
+    node_id: str,
+    repo: str,
+    branch: str,
+    local_head: str,
+    now: str,
+) -> None:
+    initial = initial_row(OrchRequest)
+    await db.execute(
+        """INSERT OR IGNORE INTO deploy_events
+           (deploy_id, node_id, repo, branch, status, sm_status, sm_belief, sm_lock, sm_tag,
+            commits_json, affected_services_json, detected_at, created_at, updated_at, target_head)
+           SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', '[]', ?, ?, ?, ?
+           WHERE NOT EXISTS (
+               SELECT 1 FROM deploy_events WHERE node_id = ? AND repo = ? AND status = 'success'
+           )""",
+        (
+            f"{node_id}:{repo}:{branch}:{local_head}",
+            node_id,
+            repo,
+            branch,
+            REQUEST_OUTER_STATUS["success"],
+            "success",
+            initial[BELIEF_REGION],
+            initial[LOCK_REGION],
+            initial[TAG_REGION],
+            now,
+            now,
+            now,
+            local_head,
+            node_id,
+            repo,
+        ),
+    )
+
+
 async def create_request(
     db: aiosqlite.Connection,
     *,

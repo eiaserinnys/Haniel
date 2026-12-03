@@ -313,6 +313,24 @@ class EventStoreLifecycleMixin:
         rows = await cursor.fetchall()
         return [row_to_dict(cursor, row) for row in rows]
 
+    async def create_served_baseline(
+        self, *, node_id: str, repo: str, branch: str, local_head: str
+    ) -> None:
+        async with self._mutation_lock:
+            try:
+                await steps.create_served_baseline(
+                    self._db,
+                    node_id=node_id,
+                    repo=repo,
+                    branch=branch,
+                    local_head=local_head,
+                    now=now_iso(),
+                )
+                await self._db.commit()
+            except Exception:
+                await self._db.rollback()
+                raise
+
     async def get_served_commits(self) -> dict[str, list[dict[str, Any]]]:
         """노드별, 저장소별로 마지막 성공 배포의 target head와 그 시각. 이 허브가 아는 배포 기준이다.
 
