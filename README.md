@@ -178,9 +178,12 @@ belong to the service user before the first start.
 
 - **With a `self:` block** the unit's `ExecStart` is `/bin/bash <self repo>/haniel-runner.sh <root>/haniel-runner.conf`.
   The installer writes `haniel-runner.conf`, and stops before writing the unit if the wrapper
-  script or its release helper is missing from the self repo checkout. The wrapper uses
-  `<self repo>/.venv/bin/python`, or `python3` from `PATH`. Without it an approved self-update could
-  not pull and relaunch (see [Self-update](#self-update)).
+  script or its release helper is missing from the self repo checkout. The wrapper selects
+  `PYTHON_BIN` from `haniel-runner.conf`; if unset, it tries `<self repo>/.venv/bin/python`, then
+  `python3` or `python` from `PATH`. On Windows, the fallbacks are `<self repo>/.venv/Scripts/python.exe` and
+  `python` from `PATH`. The selected Python is also the base for the release virtual environment;
+  see [self-update configuration](docs/configuration.md#self). Without the wrapper an approved
+  self-update could not pull and relaunch (see [Self-update](#self-update)).
 - **Without a `self:` block** the unit runs `haniel run haniel.yaml` directly.
 - Haniel's own log is `<root>/logs/haniel.log`; its console output goes to
   `journalctl -u haniel`.
