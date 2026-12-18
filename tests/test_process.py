@@ -9,6 +9,7 @@ Tests cover:
 """
 
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -271,6 +272,30 @@ class TestHealthManager:
         assert health.current_backoff <= 30
 
 
+class _StubbornProcess:
+    """Controllable process whose timed waits expire until finish() is called."""
+
+    def __init__(self, pid: int = 4242) -> None:
+        self.pid = pid
+        self.returncode: int | None = None
+        self.exited = threading.Event()
+
+    def poll(self) -> int | None:
+        return self.returncode
+
+    def finish(self, returncode: int = 0) -> None:
+        self.returncode = returncode
+        self.exited.set()
+
+    def wait(self, timeout: float | None = None) -> int:
+        if timeout is None:
+            assert self.exited.wait(timeout=5), "process was never finished"
+            return self.returncode  # type: ignore[return-value]
+        if self.exited.is_set():
+            return self.returncode  # type: ignore[return-value]
+        raise subprocess.TimeoutExpired("stubborn", timeout)
+
+
 class TestProcessManager:
     """Tests for ProcessManager."""
 
@@ -352,6 +377,79 @@ class TestProcessManager:
         message = str(error.value)
         assert "PermissionError" in message
         assert f"Check that {script} has execute permission" in message
+
+    def test_stop_service_sigkill_timeout_logs_and_late_exit_cleans_stopping(
+        self,
+        process_manager: ProcessManager,
+        caplog: pytest.LogCaptureFixture,
+    ):
+        process_manager.platform = MagicMock()
+        health = process_manager.health_manager.get_health("test")
+        process = _StubbornProcess()
+        managed = ManagedProcess(
+            name="test",
+            config=ServiceConfig(run="sleep 100"),
+            process=process,
+        )
+        process_manager._processes["test"] = managed
+        crashes: list[int | None] = []
+        process_manager._start_crash_monitor(managed, crashes.append)
+
+        with caplog.at_level("ERROR", logger="haniel.core.process"):
+            result = process_manager.stop_service("test")
+
+        assert result is False
+        assert (
+            "Service test (pid 4242) did not exit within 30s after SIGKILL"
+            in caplog.text
+        )
+        assert health.state == ServiceState.STOPPING
+
+        process.finish(0)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and health.state != ServiceState.STOPPED:
+            time.sleep(0.01)
+
+        assert health.state == ServiceState.STOPPED
+        assert health.restart_count == 0
+        assert crashes == []
+        assert managed.process is None
+
+    def test_stop_service_force_timeout_returns_false_and_cleans_on_late_exit(
+        self,
+        process_manager: ProcessManager,
+        caplog: pytest.LogCaptureFixture,
+    ):
+        process_manager.platform = MagicMock()
+        health = process_manager.health_manager.get_health("test")
+        process = _StubbornProcess()
+        managed = ManagedProcess(
+            name="test",
+            config=ServiceConfig(run="sleep 100"),
+            process=process,
+        )
+        process_manager._processes["test"] = managed
+        crashes: list[int | None] = []
+        process_manager._start_crash_monitor(managed, crashes.append)
+
+        with caplog.at_level("ERROR", logger="haniel.core.process"):
+            result = process_manager.stop_service("test", force=True)
+
+        assert result is False
+        assert (
+            "Service test (pid 4242) did not exit within 5s after SIGKILL"
+            in caplog.text
+        )
+
+        process.finish(0)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and health.state != ServiceState.STOPPED:
+            time.sleep(0.01)
+
+        assert health.state == ServiceState.STOPPED
+        assert health.restart_count == 0
+        assert crashes == []
+        assert managed.process is None
 
     def test_stop_process(self, process_manager: ProcessManager, tmp_path: Path):
         """Should stop a running process."""

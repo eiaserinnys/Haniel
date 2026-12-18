@@ -408,6 +408,34 @@ class TestHookExecution:
         assert secret not in caplog.text
         assert "[REDACTED]" in caplog.text
 
+    @patch("subprocess.run")
+    def test_hook_timeout_logs_redacted_stdout_and_stderr(
+        self,
+        mock_run: MagicMock,
+        config_with_hooks: HanielConfig,
+        tmp_path: Path,
+        caplog: pytest.LogCaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        secret = "database-password-from-child"
+        monkeypatch.setenv("DATABASE_URL", f"postgres://owner:{secret}@db/app")
+        mock_run.side_effect = subprocess.TimeoutExpired(
+            "cmd",
+            300,
+            output=f"timed-out-stdout url=postgres://owner:{secret}@db/app".encode(),
+            stderr=f"timed-out-stderr PASSWORD={secret}".encode(),
+        )
+
+        runner = ServiceRunner(config_with_hooks, config_dir=tmp_path)
+        with caplog.at_level("ERROR"):
+            result = runner.execute_hook("test-service", "post_pull")
+
+        assert result is False
+        assert "timed-out-stdout" in caplog.text
+        assert "timed-out-stderr" in caplog.text
+        assert secret not in caplog.text
+        assert "[REDACTED]" in caplog.text
+
     def test_no_hook_returns_true(self, tmp_path: Path):
         """Service without hook should return True."""
         config = HanielConfig(
@@ -685,6 +713,27 @@ class TestServiceRunnerExtended:
         result = runner.execute_hook("test-service", "post_pull")
 
         assert result is False
+
+    def test_restart_service_raises_without_start_when_stop_fails(self, tmp_path: Path):
+        config = HanielConfig(services={"web": ServiceConfig(run="sleep 100")})
+        runner = ServiceRunner(config, config_dir=tmp_path)
+        runner.process_manager.stop_service = MagicMock(return_value=False)
+
+        with patch.object(runner, "_start_service") as start:
+            with pytest.raises(
+                RuntimeError, match="Failed to stop service 'web' before restart"
+            ):
+                runner.restart_service("web")
+
+        start.assert_not_called()
+
+    def test_stop_service_raises_when_stop_fails(self, tmp_path: Path):
+        config = HanielConfig(services={"web": ServiceConfig(run="sleep 100")})
+        runner = ServiceRunner(config, config_dir=tmp_path)
+        runner.process_manager.stop_service = MagicMock(return_value=False)
+
+        with pytest.raises(RuntimeError, match="Failed to stop service 'web'"):
+            runner.stop_service("web")
 
     @patch("subprocess.run")
     def test_hook_generic_exception(self, mock_run: MagicMock, tmp_path: Path):

@@ -1,5 +1,6 @@
 """Tests for service lifecycle management helpers."""
 
+import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -546,6 +547,47 @@ class TestSaveRejectsInputErrors:
         assert (
             _read_raw(runner.config_path)["services"]["api"]["run"] == "python app.py"
         )
+
+
+def test_run_shell_hook_timeout_logs_and_reports_redacted_output(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from haniel.core import service_lifecycle
+
+    secret = "database-password-from-child"
+    monkeypatch.setenv("DATABASE_URL", f"postgres://owner:{secret}@db/app")
+    repo_path = tmp_path / "app"
+    repo_path.mkdir()
+    error = subprocess.TimeoutExpired(
+        "cmd",
+        42,
+        output=f"timed-out-stdout url=postgres://owner:{secret}@db/app".encode(),
+        stderr=f"timed-out-stderr PASSWORD={secret}".encode(),
+    )
+
+    with patch("haniel.core.service_lifecycle.subprocess.run", side_effect=error):
+        with caplog.at_level("ERROR", logger="haniel.core.service_lifecycle"):
+            with pytest.raises(RuntimeError) as exc:
+                service_lifecycle._run_shell_hook(
+                    "app",
+                    "post_pull",
+                    "build-repo",
+                    repo_path,
+                    tmp_path,
+                    timeout=42,
+                )
+
+    message = str(exc.value)
+    assert secret not in message
+    assert secret not in caplog.text
+    assert "timed-out-stdout" in message
+    assert "timed-out-stderr" in message
+    assert "timed-out-stdout" in caplog.text
+    assert "timed-out-stderr" in caplog.text
+    assert "[REDACTED]" in message
+    assert "[REDACTED]" in caplog.text
 
 
 def test_reload_config_warns_about_input_errors_and_still_reloads(

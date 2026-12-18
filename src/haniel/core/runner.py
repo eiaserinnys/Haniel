@@ -73,7 +73,11 @@ from .legacy_build_marker import (
 from .process import ProcessManager, relay_capable
 from .stale_instance import pid_matches_service
 from .deployment import DeploymentError, DeploymentStateStore
-from .deployment_command_runner import CommandSpec, _command_failure_message
+from .deployment_command_runner import (
+    CommandSpec,
+    _command_failure_message,
+    _command_timeout_message,
+)
 from .deployment_errors import (
     StableDeploymentError,
     stable_deployment_error_code,
@@ -1022,8 +1026,18 @@ class ServiceRunner:
                 ),
             )
             return False
-        except subprocess.TimeoutExpired:
-            logger.error(f"Hook {hook_name} for {owner} timed out")
+        except subprocess.TimeoutExpired as e:
+            logger.error(
+                "Hook %s for %s timed out: %s",
+                hook_name,
+                owner,
+                _command_timeout_message(
+                    CommandSpec(name="lifecycle-hook", command=hook_cmd),
+                    e,
+                    redaction_values,
+                    timeout_seconds=timeout,
+                ),
+            )
             return False
         except Exception as e:
             logger.error(
@@ -5639,8 +5653,10 @@ class ServiceRunner:
         if name == "haniel":
             return self.request_restart()
         with self.service_locks.hold(name):
-            self.process_manager.stop_service(name)
-            self._start_service(name)
+            if not self.process_manager.stop_service(name):
+                raise RuntimeError(f"Failed to stop service '{name}' before restart")
+            if not self._start_service(name):
+                raise RuntimeError(f"Failed to start service '{name}' during restart")
         return f"Service '{name}' restarted"
 
     def start_service(self, name: str) -> None:
@@ -5657,7 +5673,8 @@ class ServiceRunner:
         """
         with self.service_locks.hold(name):
             self._cancel_pending_restart(name)
-            self.process_manager.stop_service(name)
+            if not self.process_manager.stop_service(name):
+                raise RuntimeError(f"Failed to stop service '{name}'")
 
     def enable_service(self, name: str) -> str:
         """Enable a service again: persist enabled, reset circuit, start it.
