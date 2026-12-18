@@ -16,6 +16,8 @@ from pathlib import Path
 from typing import Any, TYPE_CHECKING
 
 from .child_env import sanitized_child_env
+from .deployment_command_runner import CommandSpec, _command_timeout_message
+from .safety_redaction import sensitive_values
 
 from ..config.io import backup_config, read_config, restore_config, write_config
 from ..config.model import HanielConfig, HooksConfig, RepoConfig, ServiceConfig
@@ -176,8 +178,15 @@ def _run_shell_hook(
             f"{hook_name} hook failed for {name}: {e.stderr.strip()}"
         ) from e
     except subprocess.TimeoutExpired as e:
+        detail = _command_timeout_message(
+            CommandSpec(name="lifecycle-hook", command=command),
+            e,
+            sensitive_values(os.environ),
+            timeout_seconds=limit,
+        )
+        logger.error("%s hook for %s timed out: %s", hook_name, name, detail)
         raise RuntimeError(
-            f"{hook_name} hook timed out for {name} after {limit}s"
+            f"{hook_name} hook timed out for {name} after {limit}s: {detail}"
         ) from e
 
 

@@ -113,6 +113,34 @@ def _command_failure_message(
     return "\n".join(parts)
 
 
+def _command_timeout_message(
+    command: CommandSpec,
+    error: subprocess.TimeoutExpired,
+    secret_values: tuple[str, ...],
+    *,
+    timeout_seconds: int | float | None = None,
+) -> str:
+    timeout = error.timeout if timeout_seconds is None else timeout_seconds
+    parts = [f"command {command.name!r} timed out after {timeout}s"]
+    raw_stderr = (
+        error.stderr.decode("utf-8", errors="replace")
+        if isinstance(error.stderr, bytes)
+        else (error.stderr or "")
+    )
+    raw_stdout = (
+        error.stdout.decode("utf-8", errors="replace")
+        if isinstance(error.stdout, bytes)
+        else (error.stdout or "")
+    )
+    stderr = _output_tail(redact_text(raw_stderr, secret_values), _STDERR_TAIL_CHARS)
+    stdout = _output_tail(redact_text(raw_stdout, secret_values), _STDOUT_TAIL_CHARS)
+    if stderr:
+        parts.append(f"stderr (last {_STDERR_TAIL_CHARS} chars):\n{stderr}")
+    if stdout:
+        parts.append(f"stdout (last {_STDOUT_TAIL_CHARS} chars):\n{stdout}")
+    return "\n".join(parts)
+
+
 def subprocess_command_runner(
     repo_path: Path,
     *,

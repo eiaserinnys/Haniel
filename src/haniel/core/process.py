@@ -157,6 +157,7 @@ class ManagedProcess:
     ready_failure_event: threading.Event | None = None
     ready_exit_code: int | None = None
     intentional_stop: bool = False
+    stop_timed_out: bool = False
     relay_processes: list[subprocess.Popen] = field(default_factory=list)
     # True for an adopted process: its relays belong to the previous Haniel,
     # but its output still goes through relays, so it can be handed over again.
@@ -1054,6 +1055,8 @@ class ProcessManager:
         if process is None or process.poll() is not None:
             # Already stopped
             self._cleanup_managed(managed)
+            if self.health_manager.get_health(name).state == ServiceState.STOPPING:
+                self.health_manager.record_stop(name)
             return True
 
         managed.intentional_stop = True
@@ -1070,10 +1073,7 @@ class ProcessManager:
         if force:
             # Force kill
             self.platform.kill_process(process)
-            process.wait(timeout=5)
-            self._cleanup_managed(managed)
-            self.health_manager.record_stop(name)
-            return True
+            return self._wait_after_kill(name, managed, process, 5)
 
         # Try graceful shutdown
         if config.shutdown and config.shutdown.method == "http":
@@ -1104,15 +1104,34 @@ class ProcessManager:
         # Force kill
         kill_timeout = self.shutdown_config.kill_timeout
         self.platform.kill_process(process)
+        return self._wait_after_kill(name, managed, process, kill_timeout)
 
+    def _wait_after_kill(
+        self,
+        name: str,
+        managed: ManagedProcess,
+        process: subprocess.Popen | PidProcessHandle,
+        wait_timeout: float,
+    ) -> bool:
         try:
-            process.wait(timeout=kill_timeout)
-            self._cleanup_managed(managed)
-            self.health_manager.record_stop(name)
-            return True
+            process.wait(timeout=wait_timeout)
         except subprocess.TimeoutExpired:
-            # Process refuses to die
-            return False
+            with self._lock:
+                if process.poll() is not None:
+                    self._cleanup_managed(managed)
+                    self.health_manager.record_stop(name)
+                    return True
+                managed.stop_timed_out = True
+                logger.error(
+                    "Service %s (pid %s) did not exit within %ss after SIGKILL",
+                    name,
+                    process.pid,
+                    wait_timeout,
+                )
+                return False
+        self._cleanup_managed(managed)
+        self.health_manager.record_stop(name)
+        return True
 
     def stop_all(self, timeout: float | None = None) -> None:
         """Stop all managed services.
@@ -1598,6 +1617,19 @@ class ProcessManager:
         health = self.health_manager.get_health(managed.name)
         if managed.intentional_stop or health.state == ServiceState.STOPPING:
             # Intentional stop, not a crash
+            with self._lock:
+                if (
+                    managed.stop_timed_out
+                    and self._processes.get(managed.name) is managed
+                    and managed.process is process
+                ):
+                    self._cleanup_managed(managed)
+                    self.health_manager.record_stop(managed.name)
+                    logger.info(
+                        "Service %s (pid %s) exited after stop timeout; cleaned up",
+                        managed.name,
+                        process.pid,
+                    )
             return
 
         # This is a crash
