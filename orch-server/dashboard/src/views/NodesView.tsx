@@ -1,4 +1,4 @@
-import { MachineKeys } from "./MachineKeys";
+import { MachineKeys, type MachineKeysProps } from "./MachineKeys";
 import { useState, useMemo } from 'react';
 import { Icon } from '@/components/shared/Icon';
 import { RowToggle } from '@/components/shared/RowToggle';
@@ -11,7 +11,7 @@ import type { InFlightCommand, LoadState, NodeService, OrchestratorNode } from '
 type ServiceCommand = (nodeId: string, serviceName: string, action: 'restart' | 'stop') => void;
 type LookupInFlight = (nodeId: string, serviceName: string) => InFlightCommand | null;
 
-interface NodesViewProps {
+interface NodesViewProps extends MachineKeysProps {
   nodes: OrchestratorNode[];
   load?: LoadState;
   onRetry?: () => void;
@@ -22,6 +22,7 @@ interface NodesViewProps {
 const READY: LoadState = { status: 'ready' };
 
 export function NodesView({
+  pushToast,
   nodes,
   load = READY,
   onRetry = () => undefined,
@@ -95,7 +96,7 @@ export function NodesView({
         )}
       </div>
       {body}
-      <MachineKeys />
+      <MachineKeys pushToast={pushToast} />
     </>
   );
 }

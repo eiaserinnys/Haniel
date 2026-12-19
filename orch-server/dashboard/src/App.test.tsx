@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 
 const apiMock = vi.hoisted(() => ({
+  request: vi.fn(),
   fetchPending: vi.fn(),
   fetchNodes: vi.fn(),
   fetchHistory: vi.fn(),
@@ -284,5 +285,49 @@ describe('App dashboard sync', () => {
     await waitForInitialSync();
     fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
     expect(await screen.findByText('Approved deploy')).toBeInTheDocument();
+  });
+});
+
+describe('Nodes machine key feedback', () => {
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    resetApiMocks();
+    apiMock.request.mockResolvedValue({
+      enabled: true,
+      machines: Array.from({ length: 8 }, (_, i) => ({
+        machine: 'edge' + i, last_auth: 'shared', created: '2026-01-01', connected: true,
+      })),
+    });
+    render(<App />);
+    await waitForInitialSync();
+    fireEvent.click(screen.getAllByText('Nodes')[0]);
+    fireEvent.change(await screen.findByLabelText('Machine name'), { target: { value: 'new' } });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('shows a failed change in the dashboard toast outside the list', async () => {
+    apiMock.request.mockRejectedValueOnce(new Error('offline'));
+    fireEvent.click(screen.getByText('Create key'));
+    const message = await toastWithText('Could not create the key. Try again.');
+    expect(message.closest('[role="status"]')).toBeVisible();
+    expect(message.closest('.machine-keys')).toBeNull();
+  });
+
+  it.each([true, false])('reports clipboard success=%s and keeps the key visible', async success => {
+    const writeText = vi.fn(async () => {
+      if (!success) throw new Error('denied');
+    });
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    apiMock.request.mockResolvedValueOnce({ key: 'single-use-display' });
+    fireEvent.click(screen.getByText('Create key'));
+    fireEvent.click(await screen.findByText('Copy'));
+    await toastWithText(success ? 'Key copied.' : 'Select and copy the key manually.');
+    expect(writeText).toHaveBeenCalledWith('single-use-display');
+    expect(screen.getByText('single-use-display')).toBeVisible();
   });
 });

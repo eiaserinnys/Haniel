@@ -13,13 +13,16 @@ type Machine = {
 type Policy = { machines: Machine[]; enabled: boolean };
 const path = '/api/orch/machine-keys';
 
-export function MachineKeys() {
+export interface MachineKeysProps {
+  pushToast?: (text: string, kind: "success" | "error") => void;
+}
+
+export function MachineKeys({ pushToast }: MachineKeysProps) {
   const [policy, setPolicy] = useState<Policy>();
   const [loadFailed, setLoadFailed] = useState(false);
   const [name, setName] = useState('');
   const [issued, setIssued] = useState<{ machine: string; key: string }>();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
 
   useEffect(() => {
@@ -42,7 +45,6 @@ export function MachineKeys() {
 
   async function change(action: '' | '/remove' | '/shared', machine = '') {
     if (!policy || busy) return;
-    setError('');
     setBusy(true);
     try {
       if (action === '/shared' && policy.enabled) {
@@ -64,7 +66,8 @@ export function MachineKeys() {
       } else if (issued?.machine === machine) setIssued(undefined);
       setRevision(r => r + 1);
     } catch {
-      setError('Could not update machine keys. Refresh and try again.');
+      const operation = { '': 'create the key', '/remove': 'remove the key', '/shared': 'change the shared secret setting' }[action];
+      pushToast?.('Could not ' + operation + '. Try again.', 'error');
     } finally {
       setBusy(false);
     }
@@ -85,8 +88,12 @@ export function MachineKeys() {
           <strong>Save this key for {issued.machine} now. It appears only once.</strong>
           <code>{issued.key}</code>
           <button className="btn btn-primary" onClick={async () => {
-            try { await navigator.clipboard.writeText(issued.key); setError(''); }
-            catch { setError('Select and copy the key manually.'); }
+            try {
+              await navigator.clipboard.writeText(issued.key);
+              pushToast?.('Key copied.', 'success');
+            } catch {
+              pushToast?.('Select and copy the key manually.', 'error');
+            }
           }}>Copy</button>
           <button className="btn btn-outline" onClick={() => setIssued(undefined)}>Done</button>
         </div> : <form className="key-line" onSubmit={e => { e.preventDefault(); void change('', name.trim()); }}>
@@ -101,7 +108,6 @@ export function MachineKeys() {
           {m.created && <button className="btn btn-danger" disabled={busy} onClick={() => change('/remove', m.machine)}>Remove</button>}
         </div>)}
       </>}
-      {error && <p role="alert">{error}</p>}
     </section>
   );
 }
