@@ -10,6 +10,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from haniel.config.model import SlackBotConfig
 from haniel.core.machine_changes import MachineChanges, record
+from haniel.core.service_lifecycle import PullOutcome
 from haniel.dashboard import setup_dashboard
 from haniel.integrations.mcp_server import HanielMcpServer
 from haniel.integrations.slack_bot import SlackBot
@@ -117,6 +118,39 @@ def test_page(tmp_path):
     assert all(r["outcome"] == "failed" for r in rows[4:11])
     assert "secret" not in history.path.read_text()
     assert "404" in rows[4]["detail"]
+
+
+async def test_mcp_registration_and_repo_targets(tmp_path):
+    runner = machine(tmp_path)
+    runner.trigger_pull = Mock(return_value=PullOutcome.PULLED)
+    server = HanielMcpServer(runner)
+    with (
+        patch("haniel.integrations.mcp_server.register_service", return_value={}),
+        patch("haniel.integrations.mcp_server.create_repo_config"),
+        patch("haniel.integrations.mcp_server.update_repo_config"),
+        patch("haniel.integrations.mcp_server.delete_repo_config"),
+    ):
+        await server.call_tool(
+            "haniel_register_service",
+            {"name": "web", "repo": "repo", "service_config": {}},
+        )
+        await server.call_tool("haniel_pull", {"repo": "repo"})
+        await server.call_tool(
+            "haniel_create_repo_config", {"name": "repo", "config": {}}
+        )
+        await server.call_tool(
+            "haniel_update_repo_config", {"repo": "repo", "config": {}}
+        )
+        await server.call_tool("haniel_delete_repo_config", {"repo": "repo"})
+
+    rows = runner._orch_client.changes.pending().result()
+    assert [(row["action"], row["target"]) for row in rows] == [
+        ("register_service", "web"),
+        ("pull", "repo"),
+        ("create_repo_config", "repo"),
+        ("update_repo_config", "repo"),
+        ("delete_repo_config", "repo"),
+    ]
 
 
 async def test_tools(tmp_path):
