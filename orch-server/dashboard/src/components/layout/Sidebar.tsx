@@ -13,6 +13,7 @@ export function Nav({ page, setPage, pendingCount, nodesConnected, historyCount 
     ['pending', 'Pending Deploys', pendingCount, true],
     ['nodes', 'Nodes', nodesConnected, false],
     ['history', 'Deploy History', historyCount, false],
+    ['activity', 'Activity', null, false],
   ];
   return (
     <nav className="nav" aria-label="Pages">

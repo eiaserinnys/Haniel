@@ -214,7 +214,7 @@ export interface InFlightCommand {
 }
 
 // Page navigation
-export type Page = 'pending' | 'nodes' | 'history';
+export type Page = 'pending' | 'nodes' | 'history' | 'activity';
 
 // Toast system
 export type ToastKind = 'success' | 'busy' | 'warn' | 'neutral' | 'error';
@@ -230,3 +230,15 @@ export type LoadState =
   | { status: 'loading' }
   | { status: 'ready' }
   | { status: 'error'; detail: string };
+
+export interface ActivityRecord {
+  cursor: string;
+  at: string;
+  node_id: string | null;
+  actor_name: string;
+  reported_by: { agent?: string; session?: string; person?: string } | null;
+  reported_approved_by: string | null;
+  action: string;
+  target: string;
+  outcome: string;
+}

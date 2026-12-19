@@ -6,6 +6,7 @@ import { Drawer } from '@/components/layout/Drawer';
 import { Toaster } from '@/components/shared/Toaster';
 import { PendingView } from '@/views/PendingView';
 import { NodesView } from '@/views/NodesView';
+import { ActivityView } from '@/views/ActivityView';
 import { HistoryView } from '@/views/HistoryView';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useWebSocket } from '@/hooks/useWebSocket';
@@ -43,6 +44,7 @@ function App() {
   const [page, setPageRaw] = useState<Page>('pending');
   const [pending, setPending] = useState<Deploy[]>([]);
   const [nodes, setNodes] = useState<OrchestratorNode[]>([]);
+  const [activityRefresh, setActivityRefresh] = useState(0);
   const [history, setHistory] = useState<Deploy[]>([]);
   const [pendingLoad, setPendingLoad] = useState<LoadState>(LOADING);
   const [historyLoad, setHistoryLoad] = useState<LoadState>(LOADING);
@@ -139,7 +141,7 @@ function App() {
       })
       .catch((e: unknown) => {
         if (seq === nodeSyncSeq.current) setNodesLoad(cur => failedLoad(cur, '/api/orch/nodes', e));
-      });
+      }).finally(() => setActivityRefresh(value => value + 1));
   }, []);
 
   const retryDeploys = useCallback(() => {
@@ -426,6 +428,7 @@ function App() {
                 lookupInFlight={lookupByService}
               />
             )}
+            {page === 'activity' && <ActivityView refresh={activityRefresh} nodes={nodes} />}
             {page === 'history' && (
               <HistoryView
                 deploys={history}

@@ -5,6 +5,7 @@
 
 import type {
   Deploy,
+  ActivityRecord,
   OrchestratorNode,
   ApproveResponse,
   ApproveAllResponse,
@@ -97,4 +98,13 @@ export function serviceCommand(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ node_id: nodeId, service_name: serviceName, action }),
   });
+}
+
+export const ACTIVITY_LIMIT = 50;
+
+export function fetchRecords(nodeId: string, before?: string) {
+  const query = new URLSearchParams({ limit: String(ACTIVITY_LIMIT) });
+  if (nodeId) query.set('node_id', nodeId);
+  if (before) query.set('before', before);
+  return request<{ records: ActivityRecord[] }>(`/api/orch/records?${query}`);
 }

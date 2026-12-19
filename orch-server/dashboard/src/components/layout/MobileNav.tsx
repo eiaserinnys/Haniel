@@ -11,11 +11,12 @@ const TABS: [Page, string, IconName][] = [
   ['pending', 'Pending', 'inbox'],
   ['nodes', 'Nodes', 'server'],
   ['history', 'History', 'history'],
+  ['activity', 'Activity', 'search'],
 ];
 
 export function MobileNav({ page, setPage, pendingCount }: MobileNavProps) {
   return (
-    <nav className="tabbar" aria-label="Pages">
+    <nav className="tabbar" style={{ gridTemplateColumns: `repeat(${TABS.length}, minmax(0, 1fr))` }} aria-label="Pages">
       {TABS.map(([key, label, icon]) => (
         <button
           key={key}
