@@ -128,7 +128,7 @@ def drawer_ops(S, rep, scene):
     p.locator(".drawer .nav-row", has_text="Nodes").focus()
     p.keyboard.press("Enter")
     S.settle(300)
-    navigated = p.locator(".page-title").inner_text() == "Nodes" and p.locator(".drawer").count() == 0
+    navigated = p.locator("h1.page-title").inner_text() == "Nodes" and p.locator(".drawer").count() == 0
     if not navigated:
         rep.fail(scene, "drawer: Enter on a page row did not navigate and close")
     row.update(enter="page row: opens the page and closes the drawer", esc="closes", after="back on the menu button")
@@ -195,7 +195,7 @@ def filter_ops(S, rep, scene):
     box.click()
     p.keyboard.type("zz")
     p.keyboard.press("Enter")
-    kept = box.input_value() == "zz" and p.locator(".page-title").count() == 1
+    kept = box.input_value() == "zz" and p.locator("h1.page-title").count() == 1
     p.keyboard.press("Escape")
     cleared = box.input_value() == ""
     if not (kept and cleared and box.evaluate(IS_ACTIVE_JS)):
@@ -241,7 +241,7 @@ def error_retry(S, rep, scene, page_name):
     if alert.count() != 1 or p.get_by_role("button", name="Retry").count() != 1:
         rep.fail(scene, f"{page_name}: no in-place error with Retry")
         return
-    if p.locator(".topbar").count() != 1 or p.locator(".page-title").count() != 1:
+    if p.locator(".topbar").count() != 1 or p.locator("h1.page-title").count() != 1:
         rep.fail(scene, f"{page_name}: error replaced the frame")
     for ep in api.mode:
         api.mode[ep] = "ok"

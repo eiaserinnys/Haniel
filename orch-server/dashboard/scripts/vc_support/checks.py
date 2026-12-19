@@ -83,7 +83,7 @@ def frame(S, rep, scene):
         expect += [
             (f["sideW"] is None, "sidebar rendered on phone width"),
             (f["title"] == "28px", f"page title {f['title']} (want 28px)"),
-            (f["tabDisplay"] != "none" and f["tabH"] == 64 and f["tabItems"] == 3, f"tab bar {f['tabDisplay']} h={f['tabH']} n={f['tabItems']}"),
+            (f["tabDisplay"] != "none" and f["tabH"] == 64 and f["tabItems"] == 4, f"tab bar {f['tabDisplay']} h={f['tabH']} n={f['tabItems']}"),
         ]
     for ok, msg in expect:
         if not ok:

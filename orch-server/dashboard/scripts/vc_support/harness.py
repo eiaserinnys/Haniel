@@ -76,6 +76,8 @@ class FakeApi:
         self.calls = []
 
     def _body(self, ep, query):
+        if ep == "machine-keys":
+            return {"machines": [], "enabled": True}
         if ep == "pending":
             return {"deploys": [] if self.mode[ep] == "empty" else fixtures.pending(self.long, self.returned)}
         if ep == "nodes":

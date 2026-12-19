@@ -11,6 +11,7 @@ const TABS: [Page, string, IconName][] = [
   ['pending', 'Pending', 'inbox'],
   ['nodes', 'Nodes', 'server'],
   ['history', 'History', 'history'],
+  ['activity', 'Activity', 'search'],
 ];
 
 export function MobileNav({ page, setPage, pendingCount }: MobileNavProps) {
