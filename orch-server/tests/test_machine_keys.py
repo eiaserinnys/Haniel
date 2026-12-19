@@ -1,13 +1,15 @@
-from pathlib import Path
-import time
-import logging
+import hashlib
 import json
+import logging
 import sqlite3
+import time
+from pathlib import Path
+
 import pytest
+from haniel_orch.protocol import parse_node_message
+from haniel_orch.server import OrchestratorConfig, OrchestratorServer
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
-from haniel_orch.server import OrchestratorServer, OrchestratorConfig
-from haniel_orch.protocol import parse_node_message
 
 PATH = "/api/orch/machine-keys"
 
@@ -56,6 +58,12 @@ def create(client, name):
 def test_keys(client, tmp_path):
     key = create(client, "a")
     assert key.encode() not in (tmp_path / "hub.db").read_bytes()
+    with sqlite3.connect(tmp_path / "hub.db") as db:
+        assert (
+            db.execute("SELECT digest FROM machine_keys").fetchone()[0]
+            == hashlib.sha256(key.encode()).digest()
+        )
+    assert key not in client.get(PATH).text
     refused(client, "b", key)
     with (
         client.websocket_connect("/ws/node") as a,
@@ -68,6 +76,8 @@ def test_keys(client, tmp_path):
         closed(a)
         refused(client, "a", "shared")
         refused(client, "a", key)
+        rows = client.get(PATH).json()["machines"]
+        assert any(row["machine"] == "b" and row["connected"] for row in rows)
         client.post(PATH + "/shared", json={"enabled": False})
         closed(b)
         refused(client, "b", "shared")
@@ -97,8 +107,6 @@ def notice(ws, name):
 
 
 def approve(client):
-    import time
-
     for _ in range(100):
         if client.get("/api/orch/pending").json()["deploys"]:
             break

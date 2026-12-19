@@ -49,7 +49,7 @@ class MachineKeys:
                 )
             elif (
                 last != "own"
-                and hmac.compare_digest(token.encode(), shared.encode())
+                and hmac.compare_digest(digest(token), digest(shared))
                 and await self.enabled()
             ):
                 await self.db.execute(

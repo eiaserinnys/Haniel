@@ -185,8 +185,10 @@ class WebSocketHub(HubCanonicalFlows, HubServiceCommands):
                     break
                 try:
                     incoming = parse_node_message(raw)
-                except Exception:
-                    logger.warning("Node %s: invalid message", node_id)
+                except Exception as exc:
+                    # Validation errors may contain a token. Log only the category.
+                    reason = "Unknown message type" if str(exc).startswith("Unknown message type:") else "invalid message"
+                    logger.warning("Node %s: %s", node_id, reason)
                     continue
 
                 if isinstance(incoming, DeployAttemptTerminal):
