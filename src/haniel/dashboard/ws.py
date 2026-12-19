@@ -46,9 +46,8 @@ class DashboardWebSocket:
 
         Args:
             runner: ServiceRunner instance to expose via WS broadcast
-            token: Bearer token required as a query-param on the WS upgrade
-                URL (``/ws?token=...``). When ``None`` or empty, WS auth is
-                disabled (noauth mode — matches AuthMiddleware short-circuit
+                URL (``/ws?token=...``).
+            strict: Reject all upgrades if the key is missing.
                 and the backward-compat path used by existing tests).
             slack_bot: Optional SlackBot that receives service crash notifications
         """

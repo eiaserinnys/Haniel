@@ -115,9 +115,8 @@ def setup_dashboard(
 
     Args:
         runner: ServiceRunner instance to expose via API
-        token: Bearer token for authentication. If None/empty, dashboard is
-               accessible without auth (a warning is logged) — backward compat
-               with existing noauth deployments and tests.
+        token: Bearer token shared by the API, MCP and WebSocket.
+        strict: Require a key even locally and deny access if it is missing.
         slack_bot: Optional SlackBot that receives service crash notifications
 
     Returns:

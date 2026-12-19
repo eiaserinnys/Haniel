@@ -131,7 +131,8 @@ async def test_machine_key(tmp_path, caplog, enabled, required, key):
             code = client.get(
                 "/mcp", headers=headers, follow_redirects=False
             ).status_code
-            assert code == (401 if mcp_denied else 307)
+            # The built dashboard serves its SPA at the bare path. Without it Starlette redirects.
+            assert code in ((401,) if mcp_denied else (200, 307))
             if enabled:
                 response = client.get("/api/status", headers=headers)
                 assert response.status_code == (401 if denied else 200)
@@ -151,3 +152,38 @@ async def test_machine_key(tmp_path, caplog, enabled, required, key):
                 ) as ws:
                     assert ws.receive_json()["type"] == "init"
     assert caplog.text.count("Allowed local MCP") == int(required is None and bool(key))
+
+
+async def test_strict_local_mcp_initialize(tmp_path):
+    runner = ServiceRunner(
+        HanielConfig(
+            mcp=McpConfig(), dashboard=DashboardConfig(token="secret", require_key=True)
+        ),
+        config_dir=tmp_path,
+    )
+    with patch("uvicorn.Server") as server:
+        server.return_value.serve = AsyncMock()
+        await HanielMcpServer(runner).start()
+        app = server.call_args.args[0].app
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        request = {
+            "jsonrpc": "2.0",
+            "method": "initialize",
+            "id": 1,
+            "params": {
+                "protocolVersion": "2025-03-26",
+                "capabilities": {},
+                "clientInfo": {"name": "test", "version": "1"},
+            },
+        }
+        assert client.post("/mcp/", json=request).status_code == 401
+        response = client.post(
+            "/mcp/",
+            json=request,
+            headers={
+                "Authorization": "Bearer secret",
+                "Accept": "application/json, text/event-stream",
+            },
+        )
+        assert response.status_code == 200
+        assert "serverInfo" in response.text
