@@ -24,6 +24,7 @@ from .api import create_api_routes
 from .auth import AuthConfig, create_auth_routes
 from .event_store import EventStore
 from .hub import WebSocketHub
+from .machine_key_routes import machine_routes
 from .inspection_notice_sender import InspectionNoticeSender
 from .log_redaction import install_query_token_redaction
 from .node_registry import NodeRegistry
@@ -212,6 +213,7 @@ class OrchestratorServer:
     def build_app(self) -> Starlette:
         """Build the Starlette application with all routes."""
         api_routes = create_api_routes(self._hub, self._store)
+        api_routes.extend(machine_routes(self._hub, self._store, self._registry))
         auth_routes: list[Route] = []
         if self._config.auth_bearer_token:
             try:

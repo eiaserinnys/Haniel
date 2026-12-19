@@ -27,6 +27,8 @@ PROTECTED_WRITERS = {
 
 # 정의 밖 저장의 쓰기. (파일, 표) -> 까닭
 OTHER_WRITES = {
+    ("machine_keys.py", "machine_keys"): "머신 인증 키와 마지막 접속 방식. 배포 상태가 아니다",
+    ("machine_keys.py", "machine_policy"): "공유 비밀 허용 설정. 배포 상태가 아니다",
     ("deploy_attempt_store.py", "deploy_plan_probes"): "계획 묻기 줄은 정의 밖 저장(PR 2의 믿음 영역이 가져간다)",
     ("deploy_attempt_store_support.py", "deploy_plan_probes"): "계획 묻기 줄 닫기. 정의 밖 저장",
     ("event_store_rows.py", "deploy_plan_probes"): "닫힌 요청의 열린 계획 묻기를 닫는다(close_probes 하나: 새 커밋, 거절, 정리, 노드 배포 성공 보고, 시도 계보 변경). 정의 밖 저장",

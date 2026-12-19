@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from . import machine_keys
 from typing import Any
 
 import aiosqlite
@@ -77,6 +78,8 @@ class EventStore(EventStoreLifecycleMixin, InspectionNoticeStoreMixin):
             await self._db.executescript(_CREATE_TABLES)
             await event_store_nodes.initialize_node_schema(self._db)
             await initialize_attempt_schema(self._db)
+            await self._db.executescript(machine_keys.SCHEMA)
+            self.machine_keys = machine_keys.MachineKeys(self._db, self._mutation_lock)
             self.attempts = DeployAttemptStore(self._db, self._mutation_lock)
             await self._db.commit()
 

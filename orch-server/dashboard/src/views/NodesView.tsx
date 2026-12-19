@@ -1,3 +1,4 @@
+import { MachineKeys } from "./MachineKeys";
 import { useState, useMemo } from 'react';
 import { Icon } from '@/components/shared/Icon';
 import { RowToggle } from '@/components/shared/RowToggle';
@@ -94,6 +95,7 @@ export function NodesView({
         )}
       </div>
       {body}
+      <MachineKeys />
     </>
   );
 }
