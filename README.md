@@ -82,6 +82,19 @@ How a new commit reaches your services:
 1. **Polling.** Every `poll_interval` seconds (default 60, counted from the start of one poll to the start of the next) haniel runs `git fetch` on every repo and compares the local HEAD with the remote branch. A poll that takes longer than the interval is followed by the next one at once. A service that crashed is restarted after its backoff or `restart_delay` without waiting for the next poll.
 2. **Automatic apply (default).** The global `auto_apply` is `true`, so a detected change is pulled, built (`post_pull` hooks), and the affected services are restarted without asking. "Affected" means every service of that repo plus the services that start after them, so a commit that only touches `README.md` also restarts them. A repo can opt out with `auto_apply: false`; the global `false` turns automatic apply off for all repos. A manifest repo can list paths in `change_ignore_paths` so such commits create no update at all (see [Configuration Reference](docs/configuration.md#migration-aware-release-manifests)).
 3. **Approval.** A change that may not apply on its own stays pending. Approve it from the dashboard, with `haniel_pull(repo)` or `haniel_update(service)` over MCP, or, when the node is connected to a Haniel orchestrator (`orchestrator_client`), from the orchestrator's Pending screen in the web hub or the iOS app. The node reports each change to the orchestrator and runs it when the approval arrives; the orchestrator keeps the history of what was approved, rejected, or failed. The local routes work with or without an orchestrator.
+
+### Failure notices in Soulstream
+
+Have a Soulstream Admin create a key-mode inbound webhook targeting one shared
+session accessible to all Admins. Set a preamble for failure notices and turn
+off reaction rules. In the Haniel orchestrator environment, set
+`ORCH_INSPECTION_WEBHOOK_URL` to the webhook's `/api/hooks/<grant_id>` URL and
+`ORCH_INSPECTION_WEBHOOK_KEY` to its Bearer key.
+
+With both webhook settings absent, the sender uses the existing
+`ORCH_SOULSTREAM_URL`, `ORCH_SOULSTREAM_TOKEN`, and
+`ORCH_INSPECTION_SESSION_ID` settings. With only one webhook setting present,
+notices remain queued until the configuration is complete.
 4. **Self-update.** A change in haniel's own repo (the `self:` block) always waits for approval unless `self.auto_update` is `true`; the global `auto_apply` does not change that. Approving it restarts the Haniel process, so **every service on this node stops for a moment**. Services that the release manifest declares `overlap` or `adopt` stay up. Other repos' pending changes are not part of it: approve them again once Haniel is back. The hub handles a pending self-update first and refuses other approvals for the node until it is approved or postponed.
 
 The same warning applies to `haniel_restart(service="haniel")` and to pulling haniel's own repo with `haniel_pull`: both restart the Haniel process (see [Self-update](#self-update)).

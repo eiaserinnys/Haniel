@@ -229,6 +229,54 @@ async def test_failure_keeps_the_notice_unsent_and_backs_off(store: EventStore, 
     assert 115 <= delay <= 125
 
 
+async def test_webhook_retries_with_the_same_key_and_body(store: EventStore, fake_stream):
+    fake, client = fake_stream
+    webhook_key = "ssxw-test-secret"
+    fake.status = 503
+    fake.payload = {"error": webhook_key}
+    await locked_request(store, "n1:r:main:a", "n1")
+    sender = make_sender(
+        store, client,
+        webhook_url="https://soulstream.test/api/hooks/grant-id",
+        webhook_key=webhook_key,
+    )
+
+    await sender.send_pass()
+    row, = await notice_rows(store)
+    assert row["state"] == "unsent"
+    assert webhook_key not in row["last_error"]
+    await make_due(store, row["notice_id"])
+    fake.status = 202
+    fake.payload = {"status": "accepted"}
+    await sender.send_pass()
+
+    first, second = fake.requests
+    for request in (first, second):
+        assert str(request.url) == "https://soulstream.test/api/hooks/grant-id"
+        assert request.headers["Authorization"] == f"Bearer {webhook_key}"
+        assert request.headers["Idempotency-Key"] == delivery_id_for([row["notice_id"]])
+    assert first.content == second.content
+    assert set(json.loads(first.content)) == {"text"}
+    assert (await notice_rows(store))[0]["state"] == "sent"
+
+
+def test_webhook_can_run_without_system_credentials(store: EventStore, fake_stream):
+    _, client = fake_stream
+    sender = make_sender(
+        store, client, url=None, token=None, session_id=None,
+        webhook_url="https://soulstream.test/api/hooks/grant-id", webhook_key="test-key",
+    )
+    assert sender.configured
+
+
+def test_partial_webhook_configuration_does_not_use_the_system_key(store, fake_stream):
+    _, client = fake_stream
+    sender = make_sender(
+        store, client, webhook_url="https://soulstream.test/api/hooks/grant-id",
+    )
+    assert sender.missing_settings() == ["ORCH_INSPECTION_WEBHOOK_KEY"]
+
+
 async def test_a_new_row_makes_the_whole_node_bundle_due(store: EventStore, fake_stream):
     fake, client = fake_stream
     await locked_request(store, "n1:r:main:a", "n1")
