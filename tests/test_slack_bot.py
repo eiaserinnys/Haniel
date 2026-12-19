@@ -36,6 +36,7 @@ slack:
   bot_token: "xoxb-test-token"
   app_token: "xapp-test-token"
   notify_user: "U12345"
+  admin_user_ids: ["U23456"]
 """
     config_file = tmp_path / "haniel.yaml"
     config_file.write_text(yaml_content)
@@ -46,6 +47,7 @@ slack:
     assert cfg.slack.bot_token == "xoxb-test-token"
     assert cfg.slack.app_token == "xapp-test-token"
     assert cfg.slack.notify_user == "U12345"
+    assert cfg.slack.admin_user_ids == ["U23456"]
 
 
 def test_slack_bot_config_absent(tmp_path: Path):
@@ -74,6 +76,7 @@ slack:
     cfg = load_config(config_file)
     assert cfg.slack is not None
     assert cfg.slack.enabled is False
+    assert cfg.slack.admin_user_ids == []
 
 
 # ── SlackBot unit tests ───────────────────────────────────────────────────────
@@ -337,7 +340,12 @@ def test_approve_action_spawns_thread():
 
     ack_mock = MagicMock()
     action = {"value": "my-repo"}
-    handler(ack=ack_mock, body={}, action=action)
+    handler(
+        ack=ack_mock,
+        body={"user": {"id": config.notify_user}},
+        action=action,
+        client=MagicMock(),
+    )
 
     ack_mock.assert_called_once()
     # Wait for the spawned thread to complete
@@ -371,8 +379,96 @@ def test_approve_action_no_callback_does_not_raise():
     handler = registered_handlers["approve_update"]
     ack_mock = MagicMock()
     # Should not raise even with no callback
-    handler(ack=ack_mock, body={}, action={"value": "repo"})
+    handler(
+        ack=ack_mock,
+        body={"user": {"id": config.notify_user}},
+        action={"value": "repo"},
+        client=MagicMock(),
+    )
     ack_mock.assert_called_once()
+
+
+@pytest.mark.parametrize("user_id", ["U12345", "U23456", "U_OTHER", None])
+@pytest.mark.parametrize(
+    "entry", ["home", "approve_update", "^svc_menu_", "^update_repo_"]
+)
+def test_slack_interaction_authorization(user_id, entry):
+    config = _make_slack_config(admin_user_ids=["U23456"])
+    controller = MagicMock()
+    approve = MagicMock()
+    client = MagicMock()
+    ack = MagicMock()
+    log = MagicMock()
+    handlers = {}
+
+    def register(key):
+        def decorator(handler):
+            handlers[getattr(key, "pattern", key)] = handler
+            return handler
+
+        return decorator
+
+    with (
+        patch("haniel.integrations.slack_bot.App") as app,
+        patch("haniel.integrations.slack_bot.SocketModeHandler"),
+        patch("haniel.integrations.slack_bot.threading.Thread") as thread,
+    ):
+        app.return_value.action.side_effect = register
+        app.return_value.event.side_effect = register
+        SlackBot(config, approve_callback=approve, app_home_controller=controller)
+
+        body = {"channel": {"id": "D12345"}}
+        if user_id:
+            body["user"] = {"id": user_id}
+        if entry == "home":
+            event = {"user": user_id} if user_id else {}
+            handlers["app_home_opened"](event, client, log)
+        elif entry == "approve_update":
+            handlers[entry](ack, body, {"value": "repo"}, client)
+        else:
+            body["actions"] = [
+                {"selected_option": {"value": "restart:service"}, "value": "pull:repo"}
+            ]
+            handlers[entry](ack, body, client, log)
+
+    if entry != "home":
+        ack.assert_called_once_with()
+    if user_id in (config.notify_user, "U23456"):
+        if entry == "approve_update":
+            assert thread.call_args.kwargs["target"] is approve
+            assert thread.call_args.kwargs["args"] == ("repo",)
+            thread.return_value.start.assert_called_once()
+        else:
+            controller.get_status.assert_called_once_with()
+            client.views_publish.assert_called_once()
+            if entry == "^svc_menu_":
+                controller.restart_service.assert_called_once_with("service")
+            elif entry == "^update_repo_":
+                assert thread.call_args.kwargs["target"] is controller.trigger_pull
+                thread.return_value.start.assert_called_once()
+        client.chat_postEphemeral.assert_not_called()
+    else:
+        assert controller.mock_calls == []
+        thread.assert_not_called()
+        if not user_id:
+            assert client.mock_calls == []
+        elif entry == "approve_update":
+            client.chat_postEphemeral.assert_called_once_with(
+                channel="D12345", user=user_id, text="Admin 전용"
+            )
+        else:
+            client.views_publish.assert_called_once_with(
+                user_id=user_id,
+                view={
+                    "type": "home",
+                    "blocks": [
+                        {
+                            "type": "section",
+                            "text": {"type": "plain_text", "text": "Admin 전용"},
+                        }
+                    ],
+                },
+            )
 
 
 # ── runner.trigger_pull() ─────────────────────────────────────────────────────

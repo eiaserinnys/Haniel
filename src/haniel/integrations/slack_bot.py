@@ -155,7 +155,7 @@ class SlackBot:
         """Register Slack Bolt action handlers."""
 
         @self._app.action("approve_update")
-        def handle_approve(ack, body, action):
+        def handle_approve(ack, body, action, client):
             """Handle approve button click.
 
             Must ack() within 3 seconds, then spawn a separate thread for
@@ -163,6 +163,14 @@ class SlackBot:
             Mode thread.
             """
             ack()
+            user_id = body.get("user", {}).get("id")
+            if not self._is_admin(user_id):
+                channel_id = body.get("channel", {}).get("id")
+                if user_id and channel_id:
+                    client.chat_postEphemeral(
+                        channel=channel_id, user=user_id, text="Admin 전용"
+                    )
+                return
             repo_name = action.get("value", "")
             if not repo_name:
                 logger.warning("approve_update action missing repo value")
@@ -481,13 +489,37 @@ class SlackBot:
 
     # ── App Home dashboard ───────────────────────────────────────────────────
 
+    def _is_admin(self, user_id: str | None) -> bool:
+        return bool(user_id) and (
+            user_id == self._config.notify_user
+            or user_id in self._config.admin_user_ids
+        )
+
+    def _publish_admin_only_home(self, client, user_id: str | None) -> None:
+        if user_id:
+            client.views_publish(
+                user_id=user_id,
+                view={
+                    "type": "home",
+                    "blocks": [
+                        {
+                            "type": "section",
+                            "text": {"type": "plain_text", "text": "Admin 전용"},
+                        }
+                    ],
+                },
+            )
+
     def _register_app_home_handlers(self) -> None:
         """Register event and action handlers for the App Home dashboard."""
         controller = self._app_home_controller
 
         @self._app.event("app_home_opened")
         def handle_app_home_opened(event, client, logger):
-            user_id = event["user"]
+            user_id = event.get("user")
+            if not self._is_admin(user_id):
+                self._publish_admin_only_home(client, user_id)
+                return
             try:
                 status = controller.get_status()
                 view = self._build_home_view(status)
@@ -499,10 +531,13 @@ class SlackBot:
         @self._app.action(re.compile(r"^svc_menu_"))
         def handle_svc_menu(ack, body, client, logger):
             ack()
+            user_id = body.get("user", {}).get("id")
+            if not self._is_admin(user_id):
+                self._publish_admin_only_home(client, user_id)
+                return
             action = body["actions"][0]
             selected = action["selected_option"]["value"]
             command, target = selected.split(":", 1)
-            user_id = body["user"]["id"]
             try:
                 if command == "restart":
                     controller.restart_service(target)
@@ -525,10 +560,13 @@ class SlackBot:
         @self._app.action(re.compile(r"^update_repo_"))
         def handle_update_repo(ack, body, client, logger):
             ack()
+            user_id = body.get("user", {}).get("id")
+            if not self._is_admin(user_id):
+                self._publish_admin_only_home(client, user_id)
+                return
             action = body["actions"][0]
             value = action["value"]
             command, target = value.split(":", 1)
-            user_id = body["user"]["id"]
             try:
                 if command == "update":
                     threading.Thread(
