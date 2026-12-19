@@ -146,6 +146,14 @@ class DeployAttemptStore(
                 await self._db.rollback()
                 raise
 
+    async def _begin_result(self, attempt_id: str) -> dict[str, Any]:
+        """Keep attribution metadata on the stored attempt and out of permit results."""
+        attempt = await self._attempt(attempt_id)
+        if attempt is None:
+            raise RuntimeError("new attempt disappeared")
+        del attempt["approved_by_kind"], attempt["approved_by_user_id"]
+        return attempt
+
     async def begin_normal_attempt(
         self,
         *,
@@ -186,8 +194,8 @@ class DeployAttemptStore(
                     node_protocol=node_protocol,
                 )
                 await self._db.commit()
-                attempt = await self._attempt(orchestrator_attempt_id)
-                return {**attempt, "todo": list(todo)}  # type: ignore[dict-item]
+                attempt = await self._begin_result(orchestrator_attempt_id)
+                return {**attempt, "todo": list(todo)}
             except Exception:
                 await self._db.rollback()
                 raise
@@ -347,7 +355,7 @@ class DeployAttemptStore(
                 await self._db.commit()
                 return {
                     "status": "begun",
-                    "attempt": await self._attempt(orchestrator_attempt_id),
+                    "attempt": await self._begin_result(orchestrator_attempt_id),
                     "todo": list(todo),
                 }
             except Exception:
