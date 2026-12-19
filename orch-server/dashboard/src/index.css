@@ -349,12 +349,19 @@ p {
 .app {
   position: relative;
   display: grid;
-  grid-template-rows: var(--topbar-h) minmax(var(--zero), 1fr) auto;
+  grid-template-rows: var(--topbar-h) auto minmax(var(--zero), 1fr) auto;
   height: 100dvh;
   background: var(--bg);
   color: var(--ink);
   font-size: var(--ui-size);
   line-height: 1.5;
+}
+
+.keyless-warning {
+  padding: var(--space-2) var(--gutter);
+  background: var(--state-fail-bg);
+  color: var(--state-fail-ink);
+  overflow-wrap: anywhere;
 }
 
 .topbar {

@@ -92,7 +92,7 @@ def create_api_routes(hub: WebSocketHub, store: EventStore) -> list[Route]:
             self_update_deploy_id = self_updates.get(node["node_id"])
             node["self_update_deploying"] = self_update_deploy_id is not None
             node["self_update_deploy_id"] = self_update_deploy_id
-        return JSONResponse({"nodes": nodes})
+        return JSONResponse({"nodes": nodes, "keyless": getattr(request.state, "key_scope", None) is None})
 
     async def get_history(request: Request) -> JSONResponse:
         """GET /api/orch/history — list deploy events, newest first.

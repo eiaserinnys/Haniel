@@ -95,9 +95,10 @@ class AuthMiddleware:
     When auth_bearer_token is empty, all requests pass through (auth disabled).
     """
 
-    def __init__(self, app: ASGIApp, auth_bearer_token: str = "") -> None:
+    def __init__(self, app: ASGIApp, auth_bearer_token: str = "", auth_read_token: str = "") -> None:
         self._app = app
-        self._auth_bearer_token = auth_bearer_token
+        self._auth_bearer_token = auth_bearer_token.encode()
+        self._auth_read_token = auth_read_token.encode()
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http" or not self._auth_bearer_token:
@@ -113,11 +114,25 @@ class AuthMiddleware:
 
         # Check Authorization: Bearer header
         headers = dict(scope.get("headers", []))
-        auth_value = headers.get(b"authorization", b"").decode()
+        auth_value = headers.get(b"authorization", b"")
 
-        if auth_value.startswith("Bearer "):
+        if auth_value.startswith(b"Bearer "):
             token = auth_value[7:]
             if hmac.compare_digest(token, self._auth_bearer_token):
+                scope.setdefault("state", {})["key_scope"] = "approve"
+                await self._app(scope, receive, send)
+                return
+            if self._auth_read_token and hmac.compare_digest(token, self._auth_read_token):
+                if scope["method"] != "GET" or path not in {
+                    "/api/orch/pending", "/api/orch/nodes", "/api/orch/history",
+                }:
+                    response = JSONResponse(
+                        {"error": "Read key only allows GET on pending, nodes and history"},
+                        status_code=403,
+                    )
+                    await response(scope, receive, send)
+                    return
+                scope.setdefault("state", {})["key_scope"] = "read"
                 await self._app(scope, receive, send)
                 return
 
@@ -140,6 +155,7 @@ class OrchestratorConfig(BaseModel):
     token: str  # shared secret for node authentication
     source_commit: str | None = None
     auth_bearer_token: str = ""  # dashboard auth token; empty = auth disabled
+    auth_read_token: str = ""
     db_path: str = "orchestrator.db"
     host: str = "0.0.0.0"
     port: int = 9300
@@ -160,6 +176,12 @@ class OrchestratorServer:
     """Assembles and runs the orchestrator Starlette application."""
 
     def __init__(self, config: OrchestratorConfig) -> None:
+        if config.auth_read_token and (
+            not config.auth_bearer_token or config.auth_read_token == config.auth_bearer_token
+        ):
+            raise ValueError("AUTH_READ_TOKEN requires a distinct AUTH_BEARER_TOKEN")
+        if not config.auth_bearer_token:
+            logger.warning("AUTH_BEARER_TOKEN is unset. Anyone with hub access can approve updates and run service commands.")
         self._config = config
         self._store = EventStore(config.db_path)
         self._registry = NodeRegistry(
@@ -288,7 +310,9 @@ class OrchestratorServer:
 
         # Wrap with AuthMiddleware (pure ASGI — supports both HTTP and WebSocket passthrough)
         if self._config.auth_bearer_token:
-            self._app = AuthMiddleware(self._app, self._config.auth_bearer_token)  # type: ignore[assignment]
+            self._app = AuthMiddleware(  # type: ignore[assignment]
+                self._app, self._config.auth_bearer_token, self._config.auth_read_token
+            )
 
         return self._app
 
@@ -316,6 +340,7 @@ def create_app() -> Starlette:
     Reads configuration from environment variables:
         TOKEN              — shared secret for node authentication (required)
         AUTH_BEARER_TOKEN  — dashboard auth token; empty/unset = auth disabled
+        AUTH_READ_TOKEN    — optional read-only script key
         DB_PATH            — SQLite database path
         HOST               — bind address
         PORT               — bind port
@@ -346,6 +371,7 @@ def create_app() -> Starlette:
         token=token,
         source_commit=_read_source_commit(pathlib.Path(__file__).resolve().parent.parent.parent),
         auth_bearer_token=os.environ.get("AUTH_BEARER_TOKEN", ""),
+        auth_read_token=os.environ.get("AUTH_READ_TOKEN", ""),
         db_path=os.environ.get("DB_PATH", "orchestrator.db"),
         host=os.environ.get("HOST", "0.0.0.0"),
         port=int(os.environ.get("PORT", "9300")),

@@ -90,6 +90,13 @@ describe('App dashboard sync', () => {
     vi.useRealTimers();
   });
 
+  it.each([true, false])('shows the open hub warning only when keyless=%s', async keyless => {
+    apiMock.fetchNodes.mockResolvedValue({ nodes: [], keyless });
+    render(<App />);
+    await waitForInitialSync();
+    expect(Boolean(screen.queryByText(/AUTH_BEARER_TOKEN/))).toBe(keyless);
+  });
+
   it('refreshes deploy lists after terminal deploy websocket events', async () => {
     render(<App />);
     await waitForInitialSync();
