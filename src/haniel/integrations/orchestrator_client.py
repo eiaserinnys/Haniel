@@ -19,13 +19,18 @@ import json
 import logging
 import platform
 import threading
-from pathlib import Path
-from uuid import uuid4
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
+from uuid import uuid4
 
-from .deploy_progress import DeployProgressEmitter, ProgressCallback
+from ..core.machine_changes import MachineChanges
+from ..core.node_run_registry import NodeRunRegistry
+from ..core.safety_redaction import bounded_redact_text
+from ..core.thread_shutdown import join_thread_with_timeout
+from .deploy_attempt_gate import DeployAttemptGate
 from .deploy_execution_sequencer import DeployExecutionSequencer
+from .deploy_progress import DeployProgressEmitter, ProgressCallback
 from .deploy_reporting import (
     DeployReporter,
     deploy_result_message,
@@ -33,10 +38,6 @@ from .deploy_reporting import (
     reconciliation_message,
     settled_result_messages,
 )
-from .deploy_attempt_gate import DeployAttemptGate
-from ..core.safety_redaction import bounded_redact_text
-from ..core.thread_shutdown import join_thread_with_timeout
-from ..core.node_run_registry import NodeRunRegistry
 
 if TYPE_CHECKING:
     from ..config.model import OrchestratorClientConfig
@@ -128,6 +129,11 @@ class OrchestratorClient:
         # Used for self-update results that survive runner restart.
         self._pending_deploy_results: list[dict] = []
         self._pending_lock = threading.Lock()
+        self.changes = (
+            MachineChanges(config_dir)
+            if config_dir is not None and config.enabled
+            else None
+        )
         self._registry = NodeRunRegistry(config_dir) if config_dir is not None else None
         self._flush_lock: asyncio.Lock | None = None
         self._flush_lock_loop: asyncio.AbstractEventLoop | None = None
@@ -729,6 +735,11 @@ class OrchestratorClient:
             # Run heartbeat and listener concurrently
             listener = asyncio.create_task(self._listen(ws))
             heartbeat = asyncio.create_task(self._heartbeat_loop(ws))
+            history = (
+                asyncio.create_task(self.changes.deliver(ws, self._config.node_id))
+                if self.changes
+                else None
+            )
             try:
                 # Wait for either to finish (disconnect or stop)
                 done, pending = await asyncio.wait(
@@ -741,6 +752,8 @@ class OrchestratorClient:
                 pending, done = {listener, heartbeat}, set()
                 raise
             finally:
+                if history:
+                    pending.add(history)
                 for task in pending:
                     task.cancel()
                     try:
@@ -777,7 +790,9 @@ class OrchestratorClient:
     async def _handle_server_message(self, msg: dict) -> None:
         """Handle messages from the orchestrator server."""
         msg_type = msg.get("type")
-        if msg_type == "deploy_approval":
+        if msg_type == "change_records_ack" and self.changes:
+            self.changes.ack(msg["entry_ids"])
+        elif msg_type == "deploy_approval":
             self._deploy_attempt_gate.observe_generation(msg["connection_generation"])
             if self._registry is None:
                 self._sequencer.submit(msg)

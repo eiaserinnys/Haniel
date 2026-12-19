@@ -17,9 +17,11 @@ from typing import TYPE_CHECKING
 
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
+from ..core.machine_changes import record
+
 if TYPE_CHECKING:
-    from ..core.runner import ServiceRunner
     from ..core.health import ServiceState
+    from ..core.runner import ServiceRunner
     from ..integrations.slack_bot import SlackBot
 
 logger = logging.getLogger(__name__)
@@ -214,6 +216,7 @@ class DashboardWebSocket:
             if not client_token or not hmac.compare_digest(
                 client_token.encode(), self._token.encode()
             ):
+                record(self.runner, "/ws", "access", "ws", "refused")
                 await websocket.close(code=4001, reason="auth failed")
                 return
         await websocket.accept()

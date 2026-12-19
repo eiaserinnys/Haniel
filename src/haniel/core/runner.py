@@ -70,6 +70,7 @@ from .legacy_build_marker import (
     sync_disk,
     write_completed_commits as write_legacy_post_pull_commits,
 )
+from .machine_changes import save_before_exit
 from .process import ProcessManager, relay_capable
 from .stale_instance import pid_matches_service
 from .deployment import DeploymentError, DeploymentStateStore
@@ -5588,6 +5589,7 @@ class ServiceRunner:
             logger.exception("Self-update approval aborted before exit 10")
             raise
 
+        save_before_exit(self)
         if transition is None:
             self._self_update_requested.set()
         else:
@@ -5640,6 +5642,7 @@ class ServiceRunner:
             Status message
         """
         logger.info("Restart requested, shutting down for restart")
+        save_before_exit(self)
         self._restart_requested.set()
         self.stop()
         return "Restart initiated. Shutting down..."
@@ -5660,12 +5663,12 @@ class ServiceRunner:
                 raise RuntimeError(f"Failed to start service '{name}' during restart")
         return f"Service '{name}' restarted"
 
-    def start_service(self, name: str) -> None:
+    def start_service(self, name: str) -> bool:
         """Start a managed service.
 
         Satisfies AppHomeController protocol (duck-typed, no import needed).
         """
-        self._start_service(name)
+        return self._start_service(name)
 
     def stop_service(self, name: str) -> None:
         """Stop a managed service while holding its lifecycle lock.

@@ -24,6 +24,7 @@ from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
 
 from ..config.model import SlackBotConfig
+from ..core.machine_changes import record, track
 from ..core.thread_shutdown import join_thread_with_timeout
 
 logger = logging.getLogger(__name__)
@@ -54,7 +55,7 @@ class AppHomeController(Protocol):
 
     def get_status(self) -> dict: ...
     def restart_service(self, name: str) -> str: ...
-    def start_service(self, name: str) -> None: ...
+    def start_service(self, name: str) -> bool: ...
     def stop_service(self, name: str) -> None: ...
     def enable_service(self, name: str) -> str: ...
     def trigger_pull(self, repo: str) -> None: ...
@@ -165,6 +166,14 @@ class SlackBot:
             ack()
             user_id = body.get("user", {}).get("id")
             if not self._is_admin(user_id):
+                record(
+                    self._app_home_controller,
+                    "Slack",
+                    "approve",
+                    action.get("value", ""),
+                    "refused",
+                    body.get("user"),
+                )
                 channel_id = body.get("channel", {}).get("id")
                 if user_id and channel_id:
                     client.chat_postEphemeral(
@@ -179,7 +188,9 @@ class SlackBot:
                 logger.warning("approve_update received but no approve_callback set")
                 return
             threading.Thread(
-                target=self._approve_callback,
+                target=self._tracked(
+                    self._approve_callback, body, "approve", repo_name
+                ),
                 args=(repo_name,),
                 daemon=True,
                 name=f"approve-{repo_name}",
@@ -497,6 +508,17 @@ class SlackBot:
 
     # ── App Home dashboard ───────────────────────────────────────────────────
 
+    def _tracked(self, callback, body, action, target):
+        controller = self._app_home_controller
+        if not getattr(controller, "__dict__", {}).get("_orch_client"):
+            return callback
+
+        def run(*args):
+            with track(controller, "Slack", action, target, body.get("user")):
+                return callback(*args)
+
+        return run
+
     def _is_admin(self, user_id: str | None) -> bool:
         return bool(user_id) and (
             user_id == self._config.notify_user
@@ -540,21 +562,29 @@ class SlackBot:
         def handle_svc_menu(ack, body, client, logger):
             ack()
             user_id = body.get("user", {}).get("id")
+            action = body.get("actions", [{}])[0]
+            command, _, target = (
+                action.get("selected_option", {}).get("value", "").partition(":")
+            )
             if not self._is_admin(user_id):
+                record(
+                    controller, "Slack", command, target, "refused", body.get("user")
+                )
                 self._publish_admin_only_home(client, user_id)
                 return
-            action = body["actions"][0]
-            selected = action["selected_option"]["value"]
-            command, target = selected.split(":", 1)
             try:
-                if command == "restart":
-                    controller.restart_service(target)
-                elif command == "start":
-                    controller.start_service(target)
-                elif command == "stop":
-                    controller.stop_service(target)
-                elif command == "enable":
-                    controller.enable_service(target)
+                with track(
+                    controller, "Slack", command, target, body.get("user")
+                ) as change:
+                    if command == "restart":
+                        controller.restart_service(target)
+                    elif command == "start":
+                        if controller.start_service(target) is False:
+                            change.reason = "service did not start"
+                    elif command == "stop":
+                        controller.stop_service(target)
+                    elif command == "enable":
+                        controller.enable_service(target)
                 # Refresh the App Home view after successful action
                 self._refresh_home_view(controller, client, user_id, logger)
             except Exception as e:
@@ -569,22 +599,28 @@ class SlackBot:
         def handle_update_repo(ack, body, client, logger):
             ack()
             user_id = body.get("user", {}).get("id")
+            action = body.get("actions", [{}])[0]
+            command, _, target = action.get("value", "").partition(":")
             if not self._is_admin(user_id):
+                record(
+                    controller, "Slack", command, target, "refused", body.get("user")
+                )
                 self._publish_admin_only_home(client, user_id)
                 return
-            action = body["actions"][0]
-            value = action["value"]
-            command, target = value.split(":", 1)
             try:
                 if command == "update":
                     threading.Thread(
-                        target=controller.approve_self_update,
+                        target=self._tracked(
+                            controller.approve_self_update, body, command, target
+                        ),
                         daemon=True,
                         name="app-home-self-update",
                     ).start()
                 else:
                     threading.Thread(
-                        target=controller.trigger_pull,
+                        target=self._tracked(
+                            controller.trigger_pull, body, command, target
+                        ),
                         args=(target,),
                         daemon=True,
                         name=f"app-home-pull-{target}",
@@ -592,6 +628,15 @@ class SlackBot:
                 # Refresh the App Home view after action
                 self._refresh_home_view(controller, client, user_id, logger)
             except Exception as e:
+                record(
+                    controller,
+                    "Slack",
+                    command,
+                    target,
+                    "failed",
+                    body.get("user"),
+                    reason=type(e).__name__,
+                )
                 logger.error("update_repo action failed: %s", e)
                 client.chat_postEphemeral(
                     channel=user_id,
