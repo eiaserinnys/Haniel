@@ -2047,7 +2047,7 @@ p {
 
   .app .tabbar {
     display: grid;
-    grid-template-columns: repeat(3, minmax(var(--zero), 1fr));
+    grid-template-columns: repeat(4, minmax(var(--zero), 1fr));
     height: var(--tabbar-h);
     border-top: var(--line) solid var(--rule);
     background: var(--bg);

@@ -109,3 +109,17 @@ it('distinguishes service commands and keeps machine detail apart from attributi
   expect(within(rows[2]).getByText('Google user')).toBeVisible();
   expect(within(rows[3]).getByText('repo-1').parentElement).toHaveTextContent(/^approve · repo-1$/);
 });
+
+it('shows the API method and distinguishes refusals, approvals and machine success', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(reply([
+    { ...row(3), action: 'api', target: '/api/orch/approve', detail: 'POST', outcome: 'refused' },
+    { ...row(2), outcome: 'approved' },
+    { ...row(1, 'Local page'), outcome: 'ok' },
+  ])));
+  render(<ActivityView refresh={0} nodes={[]} />);
+  const rows = await screen.findAllByRole('article');
+  expect(within(rows[0]).getByText('POST')).toBeVisible();
+  expect(within(rows[0]).getByText('Refused')).toHaveClass('st-fail');
+  expect(within(rows[1]).getByText('Approved')).toHaveClass('st-ok');
+  expect(within(rows[2]).getByText('OK')).toHaveClass('st-ok');
+});

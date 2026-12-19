@@ -120,12 +120,11 @@ function Records({ machine, refresh, onMachines }: {
 function ActivityRow({ row }: { row: ActivityRecord }) {
   const claims = Object.entries(row.reported_by ?? {}).map(([field, value]) => `${field} ${value}`);
   if (row.reported_approved_by) claims.push(row.reported_approved_by);
-  const label = row.outcome.charAt(0).toUpperCase() + row.outcome.slice(1);
   return (
     <article className="row h-row sel" style={{ overflowWrap: 'anywhere' }}>
       <time className="h-time mono" dateTime={row.at}>{timeOfDay(row.at)}</time>
       <span className="h-state">
-        <Status state={row.outcome === 'succeeded' ? 'success' : row.outcome} label={label} />
+        <Status state={row.outcome} />
       </span>
       <div className="h-main">
         <strong>{row.actor_name}</strong>
