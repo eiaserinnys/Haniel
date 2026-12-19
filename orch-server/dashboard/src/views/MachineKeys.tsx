@@ -1,3 +1,4 @@
+import { LoadError, Skeleton } from "@/components/shared/LoadStates";
 import { useEffect, useState } from 'react';
 import { request } from '@/lib/api';
 import { absTime } from '@/lib/utils';
@@ -14,6 +15,7 @@ const path = '/api/orch/machine-keys';
 
 export function MachineKeys() {
   const [policy, setPolicy] = useState<Policy>();
+  const [loadFailed, setLoadFailed] = useState(false);
   const [name, setName] = useState('');
   const [issued, setIssued] = useState<{ machine: string; key: string }>();
   const [busy, setBusy] = useState(false);
@@ -25,9 +27,12 @@ export function MachineKeys() {
     async function refresh() {
       try {
         const data = await request<Policy>(path);
-        if (active && Array.isArray(data.machines)) setPolicy(data);
+        if (active && Array.isArray(data.machines)) {
+          setPolicy(data);
+          setLoadFailed(false);
+        }
       } catch {
-        if (active) setPolicy(undefined);
+        if (active) setLoadFailed(true);
       }
     }
     void refresh();
@@ -68,7 +73,8 @@ export function MachineKeys() {
   return (
     <section className="machine-keys" aria-label="Machine keys">
       <h2 className="page-title">Machine keys</h2>
-      {!policy ? <p>Waiting for machine key settings…</p> : <>
+      {loadFailed && <LoadError what="machine keys" detail="Could not refresh machine key settings." onRetry={() => setRevision(r => r + 1)} />}
+      {!policy ? (!loadFailed && <Skeleton rows={2} />) : <>
         <div className="key-line">
           <span>Shared secret {policy.enabled ? 'on' : 'off'}</span>
           <button className="btn btn-outline" disabled={busy} onClick={() => change('/shared')}>
