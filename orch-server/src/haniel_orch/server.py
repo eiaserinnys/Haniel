@@ -180,8 +180,6 @@ class OrchestratorServer:
             not config.auth_bearer_token or config.auth_read_token == config.auth_bearer_token
         ):
             raise ValueError("AUTH_READ_TOKEN requires a distinct AUTH_BEARER_TOKEN")
-        if not config.auth_bearer_token:
-            logger.warning("AUTH_BEARER_TOKEN is unset. Anyone with hub access can approve updates and run service commands.")
         self._config = config
         self._store = EventStore(config.db_path)
         self._registry = NodeRegistry(
@@ -284,6 +282,11 @@ class OrchestratorServer:
         @asynccontextmanager
         async def lifespan(app: Starlette) -> AsyncGenerator[None, None]:
             # startup
+            if not self._config.auth_bearer_token:
+                logger.warning(
+                    "AUTH_BEARER_TOKEN is unset. Anyone with hub access can approve "
+                    "updates and run service commands."
+                )
             await self._store.initialize()
             await self._hub.start_heartbeat_checker()
             logger.info(
