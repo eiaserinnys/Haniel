@@ -536,12 +536,15 @@ class HanielMcpServer:
             "delete_repo_config",
         }:
             return await self._dispatch_tool(name, arguments)
-        target = (
-            arguments.get("service")
-            or arguments.get("repo")
-            or arguments.get("name")
-            or "haniel"
-        )
+        if action == "register_service":
+            target = arguments.get("name") or "haniel"
+        else:
+            target = (
+                arguments.get("service")
+                or arguments.get("repo")
+                or arguments.get("name")
+                or "haniel"
+            )
         with track(self.runner, "/mcp", action, target):
             return await self._dispatch_tool(name, arguments)
 
