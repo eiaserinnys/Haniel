@@ -343,6 +343,9 @@ class SlackBotConfig(BaseModel):
         ..., description="App-Level Token for Socket Mode (xapp-...)"
     )
     notify_user: str = Field(..., description="Slack User ID to send DMs to (U...)")
+    notify_channel: str | None = Field(
+        default=None, description="Slack channel ID for notifications"
+    )
     admin_user_ids: list[str] = Field(
         default_factory=list, description="Additional Slack users allowed to use Haniel"
     )

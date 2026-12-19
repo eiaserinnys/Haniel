@@ -906,3 +906,60 @@ def test_dm_message_events_are_dropped_silently(event, caplog):
     assert response.status == 200
     assert bot._client.mock_calls == []
     assert [r for r in caplog.records if r.levelno >= 30] == []
+
+
+@pytest.fixture
+def channel_bot(mock_web_client):
+    config = _make_slack_config(notify_channel="C12345", admin_user_ids=["U23456"])
+    with (
+        patch("haniel.integrations.slack_bot.App") as app,
+        patch("haniel.integrations.slack_bot.SocketModeHandler"),
+    ):
+        bot = SlackBot(config, approve_callback=MagicMock())
+        bot._client = mock_web_client
+        yield bot, app.return_value.action.return_value.call_args.args[0]
+
+
+def test_channel_notifications(channel_bot, mock_web_client):
+    bot, _ = channel_bot
+    bot.start()
+    bot.notify_crash("service")
+    bot.notify_pending("repo", {"commits": ["fix"], "stat": ""})
+    bot.notify_pulling("repo")
+    bot.notify_done("repo", success=True)
+    bot.notify_shutdown()
+
+    mock_web_client.conversations_open.assert_not_called()
+    posts = mock_web_client.chat_postMessage.call_args_list
+    assert [post.kwargs["channel"] for post in posts] == ["C12345"] * 6
+    deletes = mock_web_client.chat_delete.call_args_list
+    assert [delete.kwargs["channel"] for delete in deletes] == ["C12345"] * 2
+
+
+def test_channel_approval_requires_admin(channel_bot, mock_web_client):
+    bot, handle = channel_bot
+    body = {"channel": {"id": "C12345"}, "user": {"id": "U99999"}}
+    with patch("haniel.integrations.slack_bot.threading.Thread") as thread:
+        handle(MagicMock(), body, {"value": "repo"}, mock_web_client)
+        thread.assert_not_called()
+        mock_web_client.chat_postEphemeral.assert_called_once_with(
+            channel="C12345", user="U99999", text="Admin 전용"
+        )
+        body["user"]["id"] = "U23456"
+        handle(MagicMock(), body, {"value": "repo"}, mock_web_client)
+        assert thread.call_args.kwargs["target"] is bot._approve_callback
+        thread.return_value.start.assert_called_once()
+
+
+def test_channel_post_failure_allows_startup(channel_bot, mock_web_client, caplog):
+    from slack_sdk.errors import SlackApiError
+
+    bot, _ = channel_bot
+    mock_web_client.chat_postMessage.side_effect = SlackApiError(
+        "not_in_channel", {"error": "not_in_channel"}
+    )
+    bot.start()
+    bot._socket_thread.join(timeout=1)
+    bot._handler.start.assert_called_once()
+    assert "slack.notify_channel" in caplog.text
+    mock_web_client.conversations_open.assert_not_called()

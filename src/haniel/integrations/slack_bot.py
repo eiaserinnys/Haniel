@@ -67,7 +67,7 @@ class SlackBot:
 
     Lifecycle:
     1. Created with SlackBotConfig (and optional approve_callback for Phase 2)
-    2. start() opens the DM channel (and starts Socket Mode in Phase 2)
+    2. start() selects the notification channel (and starts Socket Mode in Phase 2)
     3. notify_pending / notify_pulling / notify_done send/update DMs
     4. stop() shuts down Socket Mode (Phase 2)
 
@@ -93,9 +93,9 @@ class SlackBot:
         # WebClient for direct API calls (chat.postMessage, etc.)
         self._client = WebClient(token=config.bot_token)
         self._dm_channel: str | None = None
-        # Maps repo_name -> ts of the last "pending changes" DM (deleted on update)
+        # Maps repo_name -> ts of the last "pending changes" message (deleted on update)
         self._pending_ts: dict[str, str] = {}
-        # Maps repo_name -> ts of the "배포 시작" DM (deleted when done)
+        # Maps repo_name -> ts of the "배포 시작" message (deleted when done)
         self._pulling_ts: dict[str, str] = {}
         self._lock = threading.Lock()
 
@@ -110,10 +110,10 @@ class SlackBot:
     # ── Lifecycle ─────────────────────────────────────────────────────────────
 
     def start(self) -> None:
-        """Initialize the bot (open DM channel, start Socket Mode in background thread)."""
+        """Initialize the bot (select notification channel, start Socket Mode in background thread)."""
         try:
-            self._dm_channel = self._open_dm_channel()
-            logger.info("SlackBot DM channel: %s", self._dm_channel)
+            self._dm_channel = self._config.notify_channel or self._open_dm_channel()
+            logger.info("SlackBot notification channel: %s", self._dm_channel)
         except SlackApiError:
             logger.error("SlackBot failed to open DM channel")
             # Continue — notifications are nice-to-have; don't abort runner startup
@@ -188,7 +188,7 @@ class SlackBot:
     # ── Lifecycle Notifications ────────────────────────────────────────────────
 
     def notify_startup(self) -> None:
-        """Send a startup notification to the DM channel (best-effort)."""
+        """Send a startup notification to the notification channel (best-effort)."""
         if not self._dm_channel:
             return
         try:
@@ -198,10 +198,10 @@ class SlackBot:
             )
         except Exception as e:
             # best-effort: startup notification failure must not abort runner startup
-            logger.warning("Failed to send startup notification: %s", e)
+            self._warn_post_failure("startup notification", e)
 
     def notify_shutdown(self) -> None:
-        """Send a shutdown notification to the DM channel (best-effort)."""
+        """Send a shutdown notification to the notification channel (best-effort)."""
         if not self._dm_channel:
             return
         try:
@@ -211,10 +211,10 @@ class SlackBot:
             )
         except Exception as e:
             # best-effort: shutdown notification failure must not abort runner shutdown
-            logger.warning("Failed to send shutdown notification: %s", e)
+            self._warn_post_failure("shutdown notification", e)
 
     def notify_crash(self, service_name: str) -> None:
-        """Send a crash notification to the DM channel (best-effort)."""
+        """Send a crash notification to the notification channel (best-effort)."""
         if not self._dm_channel:
             return
         try:
@@ -223,7 +223,7 @@ class SlackBot:
                 text=f"🔴 서비스 '{service_name}'이 크래시되었습니다.",
             )
         except Exception as e:
-            logger.warning("Failed to send crash notification: %s", e)
+            self._warn_post_failure("crash notification", e)
 
     # ── Notifications ─────────────────────────────────────────────────────────
 
@@ -463,6 +463,14 @@ class SlackBot:
         response = self._client.conversations_open(users=self._config.notify_user)
         return response["channel"]["id"]
 
+    def _warn_post_failure(self, kind: str, error: Exception) -> None:
+        hint = (
+            " Check slack.notify_channel and invite the bot."
+            if self._config.notify_channel
+            else ""
+        )
+        logger.warning("Failed to send %s: %s%s", kind, error, hint)
+
     def _post_blocks(self, blocks: list[dict], text: str = "") -> str | None:
         """Post a Block Kit message and return the message ts."""
         if not self._dm_channel:
@@ -475,7 +483,7 @@ class SlackBot:
             )
             return response["ts"]
         except SlackApiError as e:
-            logger.warning("SlackBot post failed: %s", e)
+            self._warn_post_failure("Slack message", e)
             return None
 
     def _delete_message(self, ts: str) -> None:
