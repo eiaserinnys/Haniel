@@ -762,7 +762,7 @@ Browser
   +-- Static files         -> /*           -> dashboard/static.py (React SPA)
 ```
 
-All `/api/*` and `/ws` requests require Bearer token authentication when `dashboard.token` is set.
+When `dashboard.token` is set, `/api/*` requires a bearer header and `/ws` requires the key in the token query parameter, unless `dashboard.require_key` is explicitly false. Setting it to true also requires the key for local MCP and denies access if no key is configured. [Machine access settings](configuration.md#dashboard) take effect on restart.
 
 ### REST API
 
