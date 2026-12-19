@@ -470,6 +470,7 @@ class ServiceRunner:
     """
 
     DEFERRED_RESTART_RETRY_SECONDS = 1.0
+    mcp_access_warning: str | None = None
 
     def __init__(
         self,
@@ -558,7 +559,6 @@ class ServiceRunner:
 
         # MCP server (lazy initialized)
         self._mcp_server = None
-        self.mcp_access_warning: str | None = None
 
         # WebSocket handler (set by MCP server after dashboard setup)
         self._ws_handler = None
