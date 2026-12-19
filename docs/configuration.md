@@ -679,3 +679,19 @@ Registered in Phase 3:
 - **macOS**: a user LaunchAgent, not loaded until you run `launchctl bootstrap` (see the README).
 
 `service_account` applies to Windows only.
+
+## Hub machine keys
+
+Update the hub first. Keep the required `TOKEN` environment variable. Existing
+machines can still connect with that shared secret by default.
+
+On **Nodes → Machine keys**, create a key for each exact machine name. Copy
+it while it is visible and paste it into that machine’s
+`orchestrator_client.token`. Reconnect the machine and check for **Own key**.
+Once a machine uses its key, the shared secret no longer works for that name.
+Removing or replacing a used key disconnects that machine. Give it a new key
+to reconnect.
+
+When all machines have switched, turn off the shared secret. This disconnects
+any remaining shared-secret sessions. Turning it back on only restores access
+for machines that have never used their own key. See [the design](design/multi-admin.md).

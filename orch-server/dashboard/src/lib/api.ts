@@ -23,7 +23,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const token = localStorage.getItem('haniel-token') || '';
   const headers: Record<string, string> = {
     ...(init?.headers as Record<string, string> || {}),

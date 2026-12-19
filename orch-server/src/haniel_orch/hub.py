@@ -40,16 +40,6 @@ from .reconciliation import RepoReconciler
 
 logger = logging.getLogger(__name__)
 
-# 시도에 묶인 노드 글 가운데 본문에 node_id가 있는 것(deploy_attempt_terminal에는 node_id 칸이 없다).
-# RepoReconciliation은 정착(settled)만 시도에 묶인다
-_ATTEMPT_BOUND = (
-    DeployProgress,
-    DeployResult,
-    RepoReconciliation,
-    ManifestRecoveryEvidence,
-    DeployAttemptReceived,
-)
-
 # 하트비트 확인 주기. 끊김 판정과 노드 없음 훑기가 이 주기로 돈다
 _HEARTBEAT_INTERVAL_SEC = 30.0
 # 노드 없음 훑기 간격(기동 직후 한 번은 그와 별개로 돈다)
@@ -75,6 +65,7 @@ class WebSocketHub(HubCanonicalFlows, HubServiceCommands):
         self._registry = registry
         self._store = store
         self._token = token
+        self.machine_lock = asyncio.Lock()
         self._push: PushService = push_service or NullPushService()
         self._auth_bearer_token = auth_bearer_token
         self._pending_node_absent_sec = pending_node_absent_sec
@@ -133,8 +124,8 @@ class WebSocketHub(HubCanonicalFlows, HubServiceCommands):
         try:
             raw = await websocket.receive_text()
             msg = parse_node_message(raw)
-        except Exception as e:
-            logger.warning(f"Node WS: invalid first message: {e}")
+        except Exception:
+            logger.warning("Node WS: invalid first message")
             await websocket.close(code=4001, reason="invalid hello")
             return
 
@@ -142,22 +133,23 @@ class WebSocketHub(HubCanonicalFlows, HubServiceCommands):
             await websocket.close(code=4001, reason="expected node_hello")
             return
 
-        if msg.token != self._token:
-            await websocket.close(code=4001, reason="auth failed")
-            return
+        async with self.machine_lock:
+            if not await self._store.machine_keys.authenticate(msg.node_id, msg.token, self._token):
+                await websocket.close(code=4001, reason="auth failed")
+                return
 
-        # 2. Register node
-        node_id = msg.node_id
-        previous = self._registry.get_node(node_id)
-        connection_lease = await self.deploy_coordinator.register_connection(
-            node_id,
-            activate=lambda lease: self._registry.register(
-                websocket,
-                msg,
-                lease.generation,
-                lease.connection_token,
-            ),
-        )
+            # 2. Register node
+            node_id = msg.node_id
+            previous = self._registry.get_node(node_id)
+            connection_lease = await self.deploy_coordinator.register_connection(
+                node_id,
+                activate=lambda lease: self._registry.register(
+                    websocket,
+                    msg,
+                    lease.generation,
+                    lease.connection_token,
+                ),
+            )
         if previous is not None and previous.websocket is not websocket:
             try:
                 await previous.websocket.close(code=4000, reason="node reconnected")
@@ -193,25 +185,19 @@ class WebSocketHub(HubCanonicalFlows, HubServiceCommands):
                     break
                 try:
                     incoming = parse_node_message(raw)
-                except Exception as e:
-                    logger.warning(f"Node {node_id}: invalid message: {e}")
+                except Exception:
+                    logger.warning("Node %s: invalid message", node_id)
                     continue
 
-                if (
-                    isinstance(incoming, _ATTEMPT_BOUND)
-                    and incoming.node_id != node_id
-                    and not (
-                        isinstance(incoming, RepoReconciliation)
-                        and incoming.phase != "settled"
-                    )
-                ):
-                    # 시도에 묶인 노드 글의 소유권: 본문 node_id가 연결이 인증한 node_id와 다르면 버린다(design.md:110)
+                if isinstance(incoming, DeployAttemptTerminal):
+                    attempt = await self._store.attempts.get_attempt(incoming.orchestrator_attempt_id)
+                    reported = attempt["node_id"] if attempt else None
+                else:
+                    reported = incoming.node_id
+                if reported != node_id:
                     logger.warning(
                         "Ignoring %s with connection identity mismatch: connected=%s reported=%s attempt=%s",
-                        incoming.type,
-                        node_id,
-                        incoming.node_id,
-                        incoming.orchestrator_attempt_id,
+                        incoming.type, node_id, reported, getattr(incoming, "orchestrator_attempt_id", None),
                     )
                     continue
 
