@@ -9,6 +9,9 @@ from uuid import uuid4
 
 logger = logging.getLogger(__name__)
 
+_REFUSAL_DEDUP_WINDOW = timedelta(hours=1)
+_REFUSAL_CACHE_LIMIT = 256
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS change_records (
     entry_id TEXT NOT NULL, at TEXT NOT NULL, node_id TEXT, source TEXT NOT NULL,
@@ -44,6 +47,23 @@ class ChangeHistory:
         self._store = store
         self._days = days
         self._secrets = tuple(s for s in secrets if s)
+        self._recent_refusals: dict[
+            tuple[str | None, str, str, str, str | None], datetime
+        ] = {}
+
+    def _is_recent_refusal(self, key, now):
+        seen_at = self._recent_refusals.get(key)
+        return seen_at is not None and timedelta(0) <= (now - seen_at) < _REFUSAL_DEDUP_WINDOW
+
+    def _remember_refusal(self, key, seen_at, now):
+        self._recent_refusals[key] = seen_at
+        if len(self._recent_refusals) > _REFUSAL_CACHE_LIMIT:
+            cutoff = now - _REFUSAL_DEDUP_WINDOW
+            self._recent_refusals = {
+                k: ts for k, ts in self._recent_refusals.items() if ts > cutoff
+            }
+            while len(self._recent_refusals) > _REFUSAL_CACHE_LIMIT:
+                self._recent_refusals.pop(next(iter(self._recent_refusals)))
 
     def _clean(self, value, limit=256, extra=None, *, identifier=False):
         if not isinstance(value, str):
@@ -94,25 +114,38 @@ class ChangeHistory:
                     self._clean(actor.user_id, 320, machine_key),
                 )
             detail = self._clean(detail, 512, machine_key)
+            refusal_key = (
+                (node_id, action, target, actor.kind, detail)
+                if source == "hub" and outcome == "refused"
+                else None
+            )
+            if refusal_key is not None and self._is_recent_refusal(refusal_key, now):
+                return True
             db = self._store._db
             async with self._store._mutation_lock:
-                if source == "hub" and outcome == "refused":
+                if refusal_key is not None:
+                    if self._is_recent_refusal(refusal_key, now):
+                        return True
                     recent = await db.execute_fetchall(
-                        """SELECT 1 FROM change_records WHERE source='hub'
+                        """SELECT at FROM change_records WHERE source='hub'
                         AND node_id IS ? AND action=? AND target=? AND actor_kind=?
-                        AND detail IS ? AND outcome='refused' AND at>? LIMIT 1""",
+                        AND detail IS ? AND outcome='refused' AND at>?
+                        ORDER BY at DESC LIMIT 1""",
                         (
                             node_id,
                             action,
                             target,
                             actor.kind,
                             detail,
-                            (now - timedelta(hours=1)).isoformat(
+                            (now - _REFUSAL_DEDUP_WINDOW).isoformat(
                                 timespec="microseconds"
                             ),
                         ),
                     )
                     if recent:
+                        self._remember_refusal(
+                            refusal_key, datetime.fromisoformat(recent[0][0]), now
+                        )
                         return True
                 try:
                     await db.execute(
@@ -141,6 +174,8 @@ class ChangeHistory:
                         ),
                     )
                     await db.commit()
+                    if refusal_key is not None:
+                        self._remember_refusal(refusal_key, now, now)
                 except Exception:
                     await db.rollback()
                     raise

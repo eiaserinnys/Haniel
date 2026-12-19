@@ -34,6 +34,9 @@ from .push import NullPushService, PushService, RelayPushService
 logger = logging.getLogger(__name__)
 
 _MAX_DASHBOARD_PATH_DECODE_PASSES = 8
+_STANDARD_HTTP_METHODS = frozenset(
+    {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}
+)
 
 
 def _read_source_commit(root: pathlib.Path) -> str | None:
@@ -104,6 +107,21 @@ class AuthMiddleware:
         self._app = app
         self._auth_bearer_token = auth_bearer_token.encode()
         self._auth_read_token = auth_read_token.encode()
+        self._api_routes = tuple(
+            route
+            for route in getattr(app, "routes", ())
+            if isinstance(route, Route) and route.path.startswith("/api/")
+        )
+
+    def _refusal_target(self, path: str) -> str:
+        for route in self._api_routes:
+            if route.path_regex.match(path):
+                return route.path
+        return "/api/*"
+
+    @staticmethod
+    def _refusal_method(method: str) -> str:
+        return method if method in _STANDARD_HTTP_METHODS else "OTHER"
 
     def _actor(self, scope, key):
         if self._auth_config:
@@ -150,7 +168,13 @@ class AuthMiddleware:
 
         # Reject
         if self._history:
-            await self._history.append(UNKNOWN, "api", path, "refused", detail=scope["method"])
+            await self._history.append(
+                UNKNOWN,
+                "api",
+                self._refusal_target(path),
+                "refused",
+                detail=self._refusal_method(scope.get("method", "")),
+            )
         response = JSONResponse({"error": "unauthorized"}, status_code=401)
         await response(scope, receive, send)
 

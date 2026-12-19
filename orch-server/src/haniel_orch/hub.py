@@ -143,25 +143,37 @@ class WebSocketHub(HubCanonicalFlows, HubServiceCommands):
             await websocket.close(code=4001, reason="expected node_hello")
             return
 
+        authenticated = False
+        refused_node = None
         async with self.machine_lock:
-            if not await self._store.machine_keys.authenticate(msg.node_id, msg.token, self._token):
-                await self.history.append(UNKNOWN, "join", "/ws/node", "refused",
-                                          node_id=msg.node_id, machine_key=msg.token)
-                await websocket.close(code=4001, reason="auth failed")
-                return
+            if await self._store.machine_keys.authenticate(msg.node_id, msg.token, self._token):
+                authenticated = True
+                # 2. Register node
+                node_id = msg.node_id
+                previous = self._registry.get_node(node_id)
+                connection_lease = await self.deploy_coordinator.register_connection(
+                    node_id,
+                    activate=lambda lease: self._registry.register(
+                        websocket,
+                        msg,
+                        lease.generation,
+                        lease.connection_token,
+                    ),
+                )
+            elif await self._store.machine_keys.is_known(msg.node_id):
+                refused_node = msg.node_id
 
-            # 2. Register node
-            node_id = msg.node_id
-            previous = self._registry.get_node(node_id)
-            connection_lease = await self.deploy_coordinator.register_connection(
-                node_id,
-                activate=lambda lease: self._registry.register(
-                    websocket,
-                    msg,
-                    lease.generation,
-                    lease.connection_token,
-                ),
+        if not authenticated:
+            await self.history.append(
+                UNKNOWN,
+                "join",
+                "/ws/node",
+                "refused",
+                node_id=refused_node,
+                machine_key=msg.token,
             )
+            await websocket.close(code=4001, reason="auth failed")
+            return
         if previous is not None and previous.websocket is not websocket:
             try:
                 await previous.websocket.close(code=4000, reason="node reconnected")

@@ -162,7 +162,9 @@ def create_auth_routes(config: AuthConfig, history=None) -> list[Route]:
         response = RedirectResponse("/auth/login")
         response.delete_cookie(SESSION_COOKIE)
         if history:
-            await history.append(config.session_actor(request) or UNKNOWN, "sign_out", "hub", "success")
+            actor = config.session_actor(request)
+            if actor is not None:
+                await history.append(actor, "sign_out", "hub", "success")
         return response
 
     return [

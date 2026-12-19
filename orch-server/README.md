@@ -32,7 +32,10 @@ Set `ORCH_HISTORY_RETENTION_DAYS` to a positive integer (default 365). The
 hub removes older entries at startup and hourly. There is no operation to
 edit or remove an individual entry. A failed write is logged and the action
 continues. Repeated authentication refusals for the same action, target,
-machine, method and actor kind are grouped for an hour.
+machine, method and actor kind are grouped for an hour. Unauthenticated
+`/api/*` refusals group unknown paths under `/api/*` (and non-standard methods
+under `OTHER`), `/ws/node` refusals record `node_id` only for known machines,
+and `GET /auth/logout` records sign-out only when a valid session exists.
 
 Use the approval key for `GET /api/orch/records`. The read key cannot open
 it. The `records` array is newest first. Set `limit` (1–500, default 50),

@@ -497,3 +497,99 @@ def test_old_database_and_machine(tmp_path):
             "started",
         )
         assert manual["actor_name"] == "No key"
+
+
+def test_logout_without_valid_session_skips_history(client, oauth, monkeypatch):
+    assert records(client) == []
+
+    # Anonymous logout (no cookie)
+    resp = client.get("/auth/logout", follow_redirects=False)
+    assert resp.status_code == 307
+    assert records(client) == []
+
+    # Forged session cookie
+    forged = oauth.create_session_token(EMAIL).split(".")[0] + "." + "0" * 64
+    client.cookies.set("orch_session", forged)
+    resp = client.get("/auth/logout", follow_redirects=False)
+    assert resp.status_code == 307
+    assert records(client) == []
+
+    # Expired session cookie
+    monkeypatch.setattr("haniel_orch.auth.SESSION_MAX_AGE", -5)
+    expired = oauth.create_session_token(EMAIL)
+    client.cookies.set("orch_session", expired)
+    resp = client.get("/auth/logout", follow_redirects=False)
+    assert resp.status_code == 307
+    assert records(client) == []
+
+    # Valid session cookie logs sign_out once
+    monkeypatch.setattr("haniel_orch.auth.SESSION_MAX_AGE", 3600)
+    valid = oauth.create_session_token(EMAIL)
+    client.cookies.set("orch_session", valid)
+    resp = client.get("/auth/logout", follow_redirects=False)
+    assert resp.status_code == 307
+    rows = records(client)
+    assert [
+        (r["actor_kind"], r["actor_name"], r["action"], r["target"], r["outcome"])
+        for r in rows
+    ] == [("google", EMAIL, "sign_out", "hub", "success")]
+
+
+def test_unauth_api_and_ws_node_refusals_are_normalized_and_bounded(client):
+    bad_auth = {"Authorization": "Bearer wrong-secret"}
+
+    # Random unknown /api/* paths collapse into one /api/* refusal per hour
+    for path in ("/api/probe-1", "/api/probe-2", "/api/orch/records/extra"):
+        assert client.get(path, headers=bad_auth).status_code == 401
+
+    # Non-standard HTTP methods collapse into OTHER
+    for method in ("SCAN1", "SCAN2"):
+        assert client.request(method, "/api/probe-3", headers=bad_auth).status_code == 401
+        assert client.request(method, RECORDS, headers=bad_auth).status_code == 401
+
+    # Known API route preserves its route path and still deduplicates
+    for _ in range(2):
+        assert client.get(RECORDS, headers=bad_auth).status_code == 401
+
+    # Random unverified /ws/node node_ids collapse into a single node_id=None refusal
+    for fake_id in ("probe-node-1", "probe-node-2", "probe-node-3"):
+        refused(client, fake_id, "wrong-secret")
+
+    # Known machine retains its node_id and deduplicates
+    create(client, "known-node")
+    for _ in range(2):
+        refused(client, "known-node", "wrong-secret")
+
+    refusal_rows = [r for r in records(client) if r["outcome"] == "refused"]
+    assert [
+        (r["node_id"], r["actor_kind"], r["action"], r["target"], r["detail"])
+        for r in refusal_rows
+    ] == [
+        ("known-node", "unknown", "join", "/ws/node", None),
+        (None, "unknown", "join", "/ws/node", None),
+        (None, "unknown", "api", RECORDS, "GET"),
+        (None, "unknown", "api", RECORDS, "OTHER"),
+        (None, "unknown", "api", "/api/*", "OTHER"),
+        (None, "unknown", "api", "/api/*", "GET"),
+    ]
+
+
+async def test_deduped_refusal_skips_db_lock(store):
+    from haniel_orch.change_history import UNKNOWN
+
+    history = ChangeHistory(store)
+    assert await history.append(UNKNOWN, "api", "/api/*", "refused", detail="GET")
+
+    # Holding the DB mutation lock proves a duplicate refusal returns from cache
+    # without waiting on the DB write lock.
+    async with store._mutation_lock:
+        saved = await asyncio.wait_for(
+            history.append(UNKNOWN, "api", "/api/*", "refused", detail="GET"),
+            timeout=1.0,
+        )
+        assert saved is True
+
+    # A fresh ChangeHistory (simulating restart) still deduplicates against SQLite.
+    restarted = ChangeHistory(store)
+    assert await restarted.append(UNKNOWN, "api", "/api/*", "refused", detail="GET")
+    assert len(await restarted.read()) == 1
