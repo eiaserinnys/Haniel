@@ -86,6 +86,19 @@ How a new commit reaches your services:
 
 The same warning applies to `haniel_restart(service="haniel")` and to pulling haniel's own repo with `haniel_pull`: both restart the Haniel process (see [Self-update](#self-update)).
 
+### Failure notices in Soulstream
+
+Have a Soulstream Admin create a key-mode inbound webhook targeting one shared
+session accessible to all Admins. Set a preamble for failure notices and turn
+off reaction rules. In the Haniel orchestrator environment, set
+`ORCH_INSPECTION_WEBHOOK_URL` to the webhook's `/api/hooks/<grant_id>` URL and
+`ORCH_INSPECTION_WEBHOOK_KEY` to its Bearer key.
+
+With both webhook settings absent, the sender uses the existing
+`ORCH_SOULSTREAM_URL`, `ORCH_SOULSTREAM_TOKEN`, and
+`ORCH_INSPECTION_SESSION_ID` settings. With only one webhook setting present,
+notices remain queued until the configuration is complete.
+
 ## Features
 
 - **Git polling** — watches repositories, pulls on new commits

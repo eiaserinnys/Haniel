@@ -26,6 +26,8 @@ logger = logging.getLogger(__name__)
 SETTING_URL = "ORCH_SOULSTREAM_URL"
 SETTING_TOKEN = "ORCH_SOULSTREAM_TOKEN"
 SETTING_SESSION_ID = "ORCH_INSPECTION_SESSION_ID"
+SETTING_WEBHOOK_URL = "ORCH_INSPECTION_WEBHOOK_URL"
+SETTING_WEBHOOK_KEY = "ORCH_INSPECTION_WEBHOOK_KEY"
 
 DELIVERY_ID_PREFIX = "haniel-inspection-"
 OUTCOME_UNKNOWN = "unknown"
@@ -48,6 +50,8 @@ class InspectionNoticeSender:
         url: str | None,
         token: str | None,
         session_id: str | None,
+        webhook_url: str | None = None,
+        webhook_key: str | None = None,
         client: httpx.AsyncClient | None = None,
         poll_interval_sec: float = 60.0,
         retry_base_sec: float = 60.0,
@@ -58,6 +62,8 @@ class InspectionNoticeSender:
         self._url = url or None
         self._token = token or None
         self._session_id = session_id or None
+        self._webhook_url = webhook_url or None
+        self._webhook_key = webhook_key or None
         self._client = client
         self._injected_client = client
         self._owns_client = False
@@ -71,6 +77,15 @@ class InspectionNoticeSender:
         self._started = False
 
     def missing_settings(self) -> list[str]:
+        if self._webhook_url or self._webhook_key:
+            return [
+                setting
+                for setting, value in (
+                    (SETTING_WEBHOOK_URL, self._webhook_url),
+                    (SETTING_WEBHOOK_KEY, self._webhook_key),
+                )
+                if not value
+            ]
         missing = []
         if not self._url:
             missing.append(SETTING_URL)
@@ -164,12 +179,23 @@ class InspectionNoticeSender:
         return f"{self._url.rstrip('/')}/api/sessions/{session}/intervene"
 
     async def _post(self, text: str, delivery_id: str) -> tuple[bool, str | None]:
-        assert self._client is not None and self._token is not None
+        assert self._client is not None
+        if self._webhook_url or self._webhook_key:
+            assert self._webhook_url is not None and self._webhook_key is not None
+            url = self._webhook_url
+            body = {"text": text}
+            headers = {
+                "Authorization": f"Bearer {self._webhook_key}",
+                "Idempotency-Key": delivery_id,
+            }
+        else:
+            assert self._token is not None
+            url = self._intervene_url()
+            body = {"text": text, "delivery_id": delivery_id}
+            headers = {"Authorization": f"Bearer {self._token}"}
         try:
             response = await self._client.post(
-                self._intervene_url(),
-                json={"text": text, "delivery_id": delivery_id},
-                headers={"Authorization": f"Bearer {self._token}"},
+                url, json=body, headers=headers, follow_redirects=False,
             )
         except Exception as exc:
             error = self._redacted_error(f"{type(exc).__name__}: {exc}")
@@ -185,6 +211,8 @@ class InspectionNoticeSender:
             else:
                 logger.info("Inspection notice delivery failed: %s", error)
             return False, error
+        if self._webhook_url:
+            return True, None
         try:
             payload = response.json()
         except ValueError:
@@ -205,5 +233,6 @@ class InspectionNoticeSender:
         return True, None
 
     def _redacted_error(self, error: str) -> str:
-        token = self._token or ""
-        return redact_secrets(error, extra=(token,))[:ERROR_LIMIT]
+        return redact_secrets(
+            error, extra=(self._token or "", self._webhook_key or "")
+        )[:ERROR_LIMIT]

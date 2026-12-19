@@ -171,6 +171,8 @@ class OrchestratorConfig(BaseModel):
     soulstream_url: str | None = None
     soulstream_token: str | None = None
     inspection_session_id: str | None = None
+    inspection_webhook_url: str | None = None
+    inspection_webhook_key: str | None = None
 
 
 class OrchestratorServer:
@@ -192,6 +194,8 @@ class OrchestratorServer:
             url=config.soulstream_url,
             token=config.soulstream_token,
             session_id=config.inspection_session_id,
+            webhook_url=config.inspection_webhook_url,
+            webhook_key=config.inspection_webhook_key,
         )
         self._hub = WebSocketHub(
             self._registry,
@@ -358,6 +362,8 @@ def create_app() -> Starlette:
         ORCH_SOULSTREAM_URL       — 점검 필요 알림을 보낼 소울스트림 주소 (없으면 보내지 않음)
         ORCH_SOULSTREAM_TOKEN     — 소울스트림 인증 토큰 (없으면 보내지 않음)
         ORCH_INSPECTION_SESSION_ID — 알림을 받을 소울스트림 세션 id (없으면 보내지 않음)
+        ORCH_INSPECTION_WEBHOOK_URL — 소울스트림 수신 웹훅 주소 (/api/hooks/<grant_id>)
+        ORCH_INSPECTION_WEBHOOK_KEY — 해당 웹훅의 Bearer 키 (두 웹훅 설정이 모두 필요)
         ORCH_PUSH_RELAY_URL       — iOS 푸시 중계 서버 주소 (둘 다 있어야 켜짐)
         ORCH_PUSH_INSTANCE_KEY    — 중계 서버 인증 키 (둘 다 있어야 켜짐, 값은 로그에 남기지 않음)
     """
@@ -385,6 +391,8 @@ def create_app() -> Starlette:
         soulstream_url=os.environ.get("ORCH_SOULSTREAM_URL"),
         soulstream_token=os.environ.get("ORCH_SOULSTREAM_TOKEN"),
         inspection_session_id=os.environ.get("ORCH_INSPECTION_SESSION_ID"),
+        inspection_webhook_url=os.environ.get("ORCH_INSPECTION_WEBHOOK_URL"),
+        inspection_webhook_key=os.environ.get("ORCH_INSPECTION_WEBHOOK_KEY"),
         push=_push_config_from_env(),
     )
     # ORCH_COMMAND_TIMEOUT_SEC: optional override.
