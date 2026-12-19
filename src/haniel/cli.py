@@ -377,6 +377,9 @@ def status(config: Path | None, as_json: bool) -> None:
         sys.exit(1)
 
     report = collect_status(config, haniel_config)
+    warning = report.access_warning(haniel_config)
+    if not as_json and warning:
+        click.echo(f"Warning: {warning}")
 
     if as_json:
         click.echo(json.dumps(report.to_json(haniel_config), indent=2))
@@ -495,6 +498,13 @@ def validate(config: Path | None, no_plain_secrets: bool) -> None:
 
     haniel_config, errors = load_and_validate(config)
     warnings = []
+    if (
+        haniel_config
+        and (dashboard := haniel_config.dashboard)
+        and dashboard.require_key is False
+        and dashboard.token
+    ):
+        warnings.append("dashboard.require_key: false ignores dashboard.token")
     for issue in input_issues(config, haniel_config):
         (errors if issue.severity == "error" else warnings).append(str(issue))
 

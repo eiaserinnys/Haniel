@@ -24,10 +24,16 @@ class StatusReport:
     runtime: dict[str, Any] | None
     unavailable_reason: str | None
 
+    def access_warning(self, config: HanielConfig) -> str | None:
+        if self.runtime is not None and "access_warning" in self.runtime:
+            return self.runtime["access_warning"]
+        return config.access_warning()
+
     def to_json(self, config: HanielConfig) -> dict[str, Any]:
         if self.runtime is not None:
             return {
                 **self.runtime,
+                "access_warning": self.access_warning(config),
                 "running": True,
                 "pid": self.pid,
                 "source": "runtime",
@@ -36,6 +42,7 @@ class StatusReport:
             "running": self.running,
             "pid": self.pid,
             "source": "config",
+            "access_warning": self.access_warning(config),
             "runtime_status": "unavailable",
             "reason": self.unavailable_reason,
             "services": {

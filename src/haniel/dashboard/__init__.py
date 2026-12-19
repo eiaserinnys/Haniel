@@ -38,17 +38,17 @@ class AuthMiddleware:
     real WebSocket. WS authentication is now enforced inside ``handle_ws()``
     via query-param token (matches the orchestrator-server pattern).
 
-    When ``token`` is empty/None, all requests pass through (auth disabled —
-    backward compat for noauth deployments and existing tests).
     """
 
-    def __init__(self, app: ASGIApp, token: str = "") -> None:
+    def __init__(self, app: ASGIApp, token: str = "", strict: bool = False) -> None:
         self._app = app
         self._token = token
+        self._strict = strict
+        self._warned = False
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         # Skip WS (handled by handle_ws) and noauth mode
-        if scope["type"] != "http" or not self._token:
+        if scope["type"] != "http" or (not self._token and not self._strict):
             await self._app(scope, receive, send)
             return
 
@@ -60,27 +60,33 @@ class AuthMiddleware:
             await self._app(scope, receive, send)
             return
 
-        if is_mcp and scope.get("client"):
+        auth = dict(scope["headers"]).get(b"authorization", b"")
+        bearer = auth.startswith(b"Bearer ")
+        if (
+            self._token
+            and bearer
+            and hmac.compare_digest(auth[7:], self._token.encode())
+        ):
+            await self._app(scope, receive, send)
+            return
+
+        if is_mcp and not self._strict and scope.get("client"):
             try:
                 address = ipaddress.ip_address(scope["client"][0])
                 if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
                     address = address.ipv4_mapped
-                if address.is_loopback:
-                    await self._app(scope, receive, send)
-                    return
             except ValueError:
-                pass  # An unparseable client address is treated as remote.
-
-        # Check Authorization: Bearer header
-        headers = dict(scope.get("headers", []))
-        auth_value = headers.get(b"authorization", b"").decode()
-
-        if auth_value.startswith("Bearer "):
-            token = auth_value[7:]
-            if hmac.compare_digest(token, self._token):
+                address = None
+            if address and address.is_loopback:
+                if not self._warned:
+                    logger.warning(
+                        "Allowed local MCP without a valid key. Set dashboard.require_key: true to require it."
+                    )
+                    self._warned = True
                 await self._app(scope, receive, send)
                 return
-            # Token present but wrong — 403
+
+        if bearer and self._token:
             response = JSONResponse({"error": "forbidden"}, status_code=403)
             await response(scope, receive, send)
             return
@@ -103,31 +109,26 @@ def setup_dashboard(
     runner: "ServiceRunner",
     token: str | None = None,
     slack_bot: "SlackBot | None" = None,
+    strict: bool = False,
 ) -> tuple[list[Route | WebSocketRoute], list[Middleware], DashboardWebSocket]:
     """Create dashboard routes, middleware, and WebSocket handler.
 
     Args:
         runner: ServiceRunner instance to expose via API
-        token: Bearer token for authentication. If None/empty, dashboard is
-               accessible without auth (a warning is logged) — backward compat
-               with existing noauth deployments and tests.
+        token: Bearer token shared by the API, MCP and WebSocket.
+        strict: Require a key even locally and deny access if it is missing.
         slack_bot: Optional SlackBot that receives service crash notifications
 
     Returns:
         Tuple of (routes, middleware_list, ws_handler)
     """
     middleware: list[Middleware] = []
-    if token:
-        middleware.append(Middleware(AuthMiddleware, token=token))
-    else:
-        logger.warning(
-            "Dashboard is running without authentication. "
-            "Set dashboard.token in haniel.yaml to restrict access."
-        )
+    if token or strict:
+        middleware.append(Middleware(AuthMiddleware, token=token or "", strict=strict))
 
-    # token=None when auth disabled — DashboardWebSocket.handle_ws skips the
-    # query-token check in that case (mirrors AuthMiddleware short-circuit).
-    ws_handler = DashboardWebSocket(runner, token=token, slack_bot=slack_bot)
+    ws_handler = DashboardWebSocket(
+        runner, token=token, slack_bot=slack_bot, strict=strict
+    )
 
     api_routes = create_api_routes(runner, ws_handler)
     config_routes = create_config_api_routes(runner, ws_handler)

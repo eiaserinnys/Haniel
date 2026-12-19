@@ -215,12 +215,16 @@ dashboard:
 |-------|------|---------|-------------|
 | `enabled` | bool | `true` | Whether the dashboard is active |
 | `port` | int | — | Currently ignored: read but not used. The dashboard always shares the MCP server port |
-| `token` | string | — | Bearer token for API/WebSocket authentication. If omitted, dashboard is accessible without auth (a warning is logged) |
+| `token` | string | — | Shared page and MCP key |
+| `require_key` | boolean | unset | Require the key everywhere (true) or explicitly open this machine (false) |
 
-When a token is set, `/api/*` requires `Authorization: Bearer <token>`,
-including for local requests. `/mcp` and `/mcp/*` require the same header only
-for connections from outside the local computer, including when the dashboard
-is disabled. Dashboard WebSocket connections use the token query parameter.
+With the switch unset, updates preserve existing access. Without a key anyone who can reach the server has control. With a key, `/api/*` requires a bearer header and `/ws` requires the token query parameter. Local programs can still call `/mcp` without a key. Haniel warns at startup, on the page and in `haniel status`, and logs the first local bypass. Setting false suppresses those warnings and ignores even a configured key. The MCP policy also applies with the dashboard disabled.
+
+To require a key for every connection (see [the design](design/multi-admin.md))
+
+1. Set `dashboard.token` and let `haniel status` read the same config and secrets. Update every `.mcp.json` and script, including local clients, to send `Authorization: Bearer <key>`. Verify they work.
+2. Set `dashboard.require_key: true` and restart Haniel. Without a configured key all three endpoints refuse access and services continue running.
+3. Check that `curl -i http://localhost:3200/mcp` and `curl -i http://localhost:3200/api/status` both return 401 without a key when the dashboard is enabled.
 
 ## `repos`
 

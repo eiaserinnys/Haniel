@@ -470,6 +470,7 @@ class ServiceRunner:
     """
 
     DEFERRED_RESTART_RETRY_SECONDS = 1.0
+    mcp_access_warning: str | None = None
 
     def __init__(
         self,
@@ -5913,6 +5914,7 @@ class ServiceRunner:
                 else None,
                 "poll_count": self._state.poll_count,
                 "poll_interval": config_snapshot.config.poll_interval,
+                "access_warning": self.mcp_access_warning,
                 "services": service_status,
                 "pending_restarts": pending_restarts,
                 "dependency_graph": dependency_graph,

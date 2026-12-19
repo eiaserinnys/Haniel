@@ -167,6 +167,7 @@ export default function App() {
           <main className="content-inner">
             <h1 className="sr-only">Haniel local dashboard</h1>
 
+            {status?.access_warning && <Notice warning summary={status.access_warning} />}
             {failure && !loadFailed && <Notice detail={failure} onDismiss={dismissFailure} />}
 
             <section className="sect" id="sec-services" tabIndex={-1} aria-labelledby="h-services" aria-busy={loading}>

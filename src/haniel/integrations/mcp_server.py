@@ -1057,14 +1057,25 @@ class HanielMcpServer:
             ]
 
             # Attach dashboard routes only when explicitly enabled in config
-            dashboard_cfg = self.runner.config.dashboard
+            config = self.runner.config
+            dashboard_cfg = config.dashboard
+            # Reload replaces the runner config, but these routes keep their startup policy.
+            self.runner.mcp_access_warning = config.access_warning()
             token = (
-                self.runner.config.resolve_secret(
-                    dashboard_cfg.token, "dashboard.token"
-                )
+                config.resolve_secret(dashboard_cfg.token, "dashboard.token")
                 if dashboard_cfg is not None
                 else None
             )
+            required = dashboard_cfg.require_key if dashboard_cfg else None
+            strict = required is True
+            if required is False:
+                token = None
+            elif strict and not token:
+                logger.error(
+                    "dashboard.require_key is true but dashboard.token is missing. Access denied."
+                )
+            elif warning := self.runner.mcp_access_warning:
+                logger.warning(warning)
             ws_handler = None
             middleware = []
             if dashboard_cfg is not None and dashboard_cfg.enabled:
@@ -1075,6 +1086,7 @@ class HanielMcpServer:
                         setup_dashboard(
                             self.runner,
                             token=token,
+                            strict=strict,
                             slack_bot=self.runner._slack_bot,
                         )
                     )
@@ -1090,11 +1102,13 @@ class HanielMcpServer:
                         self.runner.config.redact_secrets(str(e)),
                     )
 
-            if token and not middleware:
+            if (token or strict) and not middleware:
                 from starlette.middleware import Middleware
                 from ..dashboard import AuthMiddleware
 
-                middleware.append(Middleware(AuthMiddleware, token=token))
+                middleware.append(
+                    Middleware(AuthMiddleware, token=token or "", strict=strict)
+                )
 
             # Create lifespan for session manager
             @contextlib.asynccontextmanager

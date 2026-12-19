@@ -263,13 +263,14 @@ The MCP server needs the `mcp:` block (see [How it works](#how-it-works)).
   "mcpServers": {
     "haniel": {
       "type": "http",
-      "url": "http://localhost:3200/mcp/"
+      "url": "http://localhost:3200/mcp/",
+      "headers": {"Authorization": "Bearer ${HANIEL_MCP_TOKEN}"}
     }
   }
 }
 ```
 
-For connections from another computer when `dashboard.token` is set, add `"headers": {"Authorization": "Bearer ${HANIEL_MCP_TOKEN}"}` to the `haniel` entry and supply `HANIEL_MCP_TOKEN` in the client environment.
+When dashboard.token is set, supply HANIEL_MCP_TOKEN in the client environment, even on localhost. Before enabling `dashboard.require_key: true`, give `haniel status`, every `.mcp.json` and all scripts the key. Then [check that keyless calls return 401](docs/configuration.md#dashboard). On an open install omit the headers entry.
 
 Now Claude Code can operate your infrastructure:
 
