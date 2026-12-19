@@ -31,16 +31,17 @@ export function LoadError({ what, detail, onRetry }: { what: string; detail: str
 }
 
 interface NoticeProps {
+  warning?: boolean
   summary?: string
   detail?: string
   onDismiss?: () => void
   onRetry?: () => void
 }
 
-export function Notice({ summary, detail, onDismiss, onRetry }: NoticeProps) {
+export function Notice({ warning, summary, detail, onDismiss, onRetry }: NoticeProps) {
   return (
     <div className="notice" role="alert">
-      <Mark kind="fail" label="Error" />
+      {warning ? <Mark kind="wait" label="Warning" /> : <Mark kind="fail" label="Error" />}
       <p className="notice-text">
         {summary} {detail && <span className="mono sel">{detail}</span>}
       </p>

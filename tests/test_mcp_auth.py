@@ -74,3 +74,80 @@ async def test_dashboard_has_no_chat_websocket(tmp_path):
         with pytest.raises(WebSocketDisconnect):
             with client.websocket_connect("/ws/chat"):
                 pass
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+@pytest.mark.parametrize(
+    "required,key",
+    [
+        (None, None),
+        (None, "secret"),
+        (True, None),
+        (True, "secret"),
+        (False, "secret"),
+        (False, None),
+    ],
+)
+async def test_machine_key(tmp_path, caplog, enabled, required, key):
+    from starlette.websockets import WebSocketDisconnect
+    from click.testing import CliRunner
+    from haniel.cli import main
+    import yaml
+
+    dashboard = {"enabled": enabled}
+    if required is not None:
+        dashboard["require_key"] = required
+    if key:
+        dashboard["token"] = key
+    data = {"mcp": {"enabled": True}, "dashboard": dashboard, "services": {}}
+    path = tmp_path / "haniel.yaml"
+    path.write_text(yaml.safe_dump(data))
+    runner = ServiceRunner(HanielConfig(**data), config_dir=tmp_path)
+    with patch("uvicorn.Server") as server:
+        server.return_value.serve = AsyncMock()
+        await HanielMcpServer(runner).start()
+        app = server.call_args.args[0].app
+    warning = "require_key: true" if key else "dashboard.token"
+    status = CliRunner().invoke(main, ["status", str(path)])
+    if required is None:
+        assert warning in caplog.text
+        assert warning in status.output
+    if required is False:
+        assert warning not in caplog.text and warning not in status.output
+        if key:
+            assert (
+                "ignores dashboard.token"
+                in CliRunner().invoke(main, ["validate", str(path)]).output
+            )
+    if required and not key:
+        assert "dashboard.token" in caplog.text
+    locked = required or (required is None and bool(key))
+    for address in ("127.0.0.1", "::1", "::ffff:127.0.0.1", "192.0.2.1"):
+        client = TestClient(app, client=(address, 50000))
+        for supplied in (True, False):
+            headers = {"Authorization": "Bearer secret"} if supplied else {}
+            denied = locked and not (key and supplied)
+            mcp_denied = denied and (required or address == "192.0.2.1")
+            code = client.get(
+                "/mcp", headers=headers, follow_redirects=False
+            ).status_code
+            assert code == (401 if mcp_denied else 307)
+            if enabled:
+                response = client.get("/api/status", headers=headers)
+                assert response.status_code == (401 if denied else 200)
+                if not denied:
+                    assert bool(response.json().get("access_warning")) == (
+                        required is None
+                    )
+            if not enabled or denied:
+                with (
+                    pytest.raises(WebSocketDisconnect),
+                    client.websocket_connect("/ws?token=secret" if supplied else "/ws"),
+                ):
+                    pytest.fail("unexpected connection")
+            else:
+                with client.websocket_connect(
+                    "/ws?token=secret" if supplied else "/ws"
+                ) as ws:
+                    assert ws.receive_json()["type"] == "init"
+    assert caplog.text.count("Allowed local MCP") == int(required is None and bool(key))

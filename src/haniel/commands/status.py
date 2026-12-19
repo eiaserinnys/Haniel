@@ -36,6 +36,7 @@ class StatusReport:
             "running": self.running,
             "pid": self.pid,
             "source": "config",
+            "access_warning": config.access_warning(),
             "runtime_status": "unavailable",
             "reason": self.unavailable_reason,
             "services": {

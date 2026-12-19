@@ -5913,6 +5913,7 @@ class ServiceRunner:
                 else None,
                 "poll_count": self._state.poll_count,
                 "poll_interval": config_snapshot.config.poll_interval,
+                "access_warning": config_snapshot.config.access_warning(),
                 "services": service_status,
                 "pending_restarts": pending_restarts,
                 "dependency_graph": dependency_graph,

@@ -158,3 +158,12 @@ describe('reload_complete', () => {
     await waitFor(() => expect(calls).toContainEqual({ path: '/api/status', method: 'GET' }))
   })
 })
+
+it('shows the machine access warning only while reported', () => {
+  renderLoaded()
+  const access_warning = 'Local programs can control Haniel without a key. Set dashboard.require_key: true to require it.'
+  act(() => emit({ type: 'init', status: { ...status, access_warning } }))
+  expect(screen.getByText(access_warning)).toBeInTheDocument()
+  act(() => emit({ type: 'init', status }))
+  expect(screen.queryByText(access_warning)).toBeNull()
+})

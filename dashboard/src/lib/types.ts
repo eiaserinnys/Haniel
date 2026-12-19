@@ -83,6 +83,7 @@ export interface DependencyInfo {
 }
 
 export interface RunnerStatus {
+  access_warning?: string | null
   services: Record<string, ServiceStatus>
   repos: Record<string, RepoStatus>
   self_update: SelfUpdateStatus | null

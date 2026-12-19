@@ -68,14 +68,8 @@ class DashboardConfig(BaseModel):
         default=None,
         description="Port for dashboard server. None means share MCP port.",
     )
-    token: str | None = Field(
-        default=None,
-        description=(
-            "Bearer token for API/WebSocket access. "
-            "If set, all requests must include 'Authorization: Bearer <token>'. "
-            "If None, dashboard is accessible without authentication (warning logged)."
-        ),
-    )
+    require_key: bool | None = None
+    token: str | None = Field(default=None, description="Page and MCP bearer key")
 
 
 class McpConfig(BaseModel):
@@ -387,6 +381,15 @@ class HanielConfig(BaseModel):
     secrets_file: str | None = Field(default=None, description="Private dotenv file")
     _secret_values: dict[str, str] = PrivateAttr(default_factory=dict)
     _secret_source: str = PrivateAttr(default="no secrets_file is set")
+
+    def access_warning(self) -> str | None:
+        if not self.mcp or not self.mcp.enabled:
+            return None
+        if self.dashboard and self.dashboard.require_key is not None:
+            return None
+        if self.dashboard and self.dashboard.token:
+            return "Local programs can control Haniel without a key. Set dashboard.require_key: true to require it."
+        return "Anyone who can reach Haniel can control it. Set dashboard.token and dashboard.require_key: true."
 
     def resolve_secret(self, value: str | None, field_path: str) -> str | None:
         from .secrets import resolve_secret

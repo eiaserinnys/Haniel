@@ -40,6 +40,7 @@ class DashboardWebSocket:
         runner: "ServiceRunner",
         token: str | None = None,
         slack_bot: "SlackBot | None" = None,
+        strict: bool = False,
     ):
         """Construct the dashboard WS handler.
 
@@ -53,6 +54,7 @@ class DashboardWebSocket:
         """
         self.runner = runner
         self._token = token or ""
+        self._strict = strict
         self._clients: set[WebSocket] = set()
         self._loop: asyncio.AbstractEventLoop | None = None
 
@@ -207,16 +209,13 @@ class DashboardWebSocket:
     async def handle_ws(self, websocket: WebSocket) -> None:
         """Handle a WebSocket upgrade request at GET /ws.
 
-        Token check matches AuthMiddleware short-circuit: ``self._token``
-        falsy means noauth mode. With a token configured we require
-        ``?token=...`` query and constant-time compare it before accepting
-        the upgrade. Mirrors the orchestrator-server pattern
-        (``haniel_orch.hub._verify_dashboard_token``) — single rule both
-        sides of the codebase.
+        Strict mode refuses upgrades even when the key is missing.
         """
-        if self._token:
+        if self._strict or self._token:
             client_token = websocket.query_params.get("token")
-            if not client_token or not hmac.compare_digest(client_token, self._token):
+            if not client_token or not hmac.compare_digest(
+                client_token.encode(), self._token.encode()
+            ):
                 await websocket.close(code=4001, reason="auth failed")
                 return
         await websocket.accept()
