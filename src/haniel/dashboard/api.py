@@ -14,6 +14,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from ..core.logs import get_log_tail
+from ..core.machine_changes import page_change, restart_machine
 from ..core.service_lifecycle import (
     disable_service,
     enable_service,
@@ -71,6 +72,7 @@ def create_api_routes(
 
     # ── POST /api/services/{name}/start ─────────────────────────────────────
 
+    @page_change(runner, "start")
     async def service_start(request: Request) -> JSONResponse:
         name = request.path_params["name"]
         if name not in _get_service_names():
@@ -98,6 +100,7 @@ def create_api_routes(
 
     # ── POST /api/services/{name}/stop ──────────────────────────────────────
 
+    @page_change(runner, "stop")
     async def service_stop(request: Request) -> JSONResponse:
         name = request.path_params["name"]
         if name not in _get_service_names():
@@ -112,6 +115,7 @@ def create_api_routes(
 
     # ── POST /api/services/{name}/restart ────────────────────────────────────
 
+    @page_change(runner, "restart")
     async def service_restart(request: Request) -> JSONResponse:
         name = request.path_params["name"]
         if name not in _get_service_names():
@@ -126,6 +130,7 @@ def create_api_routes(
 
     # ── POST /api/services/{name}/enable ─────────────────────────────────────
 
+    @page_change(runner, "enable")
     async def service_enable(request: Request) -> JSONResponse:
         name = request.path_params["name"]
         try:
@@ -142,6 +147,7 @@ def create_api_routes(
 
     # ── POST /api/services/{name}/disable ────────────────────────────────────
 
+    @page_change(runner, "disable")
     async def service_disable(request: Request) -> JSONResponse:
         name = request.path_params["name"]
         try:
@@ -160,6 +166,7 @@ def create_api_routes(
 
     # ── POST /api/services/{name}/reload ─────────────────────────────────────
 
+    @page_change(runner, "reload")
     async def service_reload(request: Request) -> JSONResponse:
         name = request.path_params["name"]
         try:
@@ -210,6 +217,7 @@ def create_api_routes(
 
     # ── POST /api/repos/{name}/pull ───────────────────────────────────────────
 
+    @page_change(runner, "pull")
     async def repo_pull(request: Request) -> JSONResponse:
         name = request.path_params["name"]
         if name not in _get_repo_names():
@@ -237,6 +245,7 @@ def create_api_routes(
 
     # ── POST /api/self-update/approve ─────────────────────────────────────────
 
+    @page_change(runner, "update")
     async def self_update_approve(request: Request) -> JSONResponse:
         try:
             loop = asyncio.get_running_loop()
@@ -266,13 +275,14 @@ def create_api_routes(
     async def self_restart(request: Request) -> JSONResponse:
         try:
             loop = asyncio.get_running_loop()
-            result = await loop.run_in_executor(None, runner.request_restart)
+            result = await loop.run_in_executor(None, restart_machine, runner, "/api")
             return JSONResponse({"ok": True, "message": result})
         except Exception as e:
             return _error(str(e))
 
     # ── POST /api/reload ──────────────────────────────────────────────────────
 
+    @page_change(runner, "reload")
     async def reload(request: Request) -> JSONResponse:
         if not hasattr(runner, "reload_config"):
             return _error("reload_config not supported", status=501)

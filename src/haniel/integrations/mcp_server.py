@@ -18,10 +18,10 @@ import os
 import socket
 import threading
 from collections.abc import AsyncIterator
-from typing import Any, TYPE_CHECKING, Optional
-
+from typing import TYPE_CHECKING, Any, Optional
 from urllib.parse import parse_qs, urlparse
 
+from ..core.machine_changes import record, restart_machine
 from ..core.service_lifecycle import (
     SELF_RESTART_NOTICE,
     RepoInUseError,
@@ -515,6 +515,44 @@ class HanielMcpServer:
         return json.dumps({"error": f"Unknown resource: {uri}"})
 
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> str:
+        action = name.removeprefix("haniel_")
+        if name == "haniel_restart" and arguments.get("service") == "haniel":
+            return await self._self_restart()
+        if action not in {
+            "restart",
+            "stop",
+            "start",
+            "pull",
+            "enable",
+            "reset_circuit",
+            "disable",
+            "reload",
+            "reload_service",
+            "register_service",
+            "update",
+            "update_service_config",
+            "create_service_config",
+            "delete_service_config",
+            "update_repo_config",
+            "create_repo_config",
+            "delete_repo_config",
+        }:
+            return await self._dispatch_tool(name, arguments)
+        target = (
+            arguments.get("service")
+            or arguments.get("repo")
+            or arguments.get("name")
+            or "haniel"
+        )
+        try:
+            result = await self._dispatch_tool(name, arguments)
+        except Exception:
+            record(self.runner, "/mcp", action, target, "failed")
+            raise
+        record(self.runner, "/mcp", action, target)
+        return result
+
+    async def _dispatch_tool(self, name, arguments):
         """Call a tool by name.
 
         Args:
@@ -526,8 +564,6 @@ class HanielMcpServer:
         """
         if name == "haniel_restart":
             service = arguments.get("service", "")
-            if service == "haniel":
-                return await self._self_restart()
             return await self._restart_service(service)
         elif name == "haniel_stop":
             service = arguments.get("service", "")
@@ -969,7 +1005,7 @@ class HanielMcpServer:
         thread to exit with code 11 for the wrapper script to handle.
         """
         loop = asyncio.get_running_loop()
-        result = await loop.run_in_executor(None, self.runner.request_restart)
+        result = await loop.run_in_executor(None, restart_machine, self.runner, "/mcp")
         return f"{result} {SELF_RESTART_NOTICE}"
 
     async def start(self) -> None:
@@ -993,12 +1029,12 @@ class HanielMcpServer:
             return
 
         try:
+            import uvicorn
             from mcp.server import Server
             from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
-            from mcp.types import Resource, Tool, TextContent
+            from mcp.types import Resource, TextContent, Tool
             from starlette.applications import Starlette
             from starlette.routing import Mount
-            import uvicorn
 
             # Create MCP server
             mcp = Server("haniel")
@@ -1104,10 +1140,16 @@ class HanielMcpServer:
 
             if (token or strict) and not middleware:
                 from starlette.middleware import Middleware
+
                 from ..dashboard import AuthMiddleware
 
                 middleware.append(
-                    Middleware(AuthMiddleware, token=token or "", strict=strict)
+                    Middleware(
+                        AuthMiddleware,
+                        runner=self.runner,
+                        token=token or "",
+                        strict=strict,
+                    )
                 )
 
             # Create lifespan for session manager

@@ -14,8 +14,9 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from ..config.model import HanielConfig
 from ..config.io import read_config
+from ..config.model import HanielConfig
+from ..core.machine_changes import page_change
 from ..core.service_lifecycle import (
     create_service_config,
     delete_repo_config,
@@ -137,6 +138,7 @@ def create_config_api_routes(
 
     # ── PUT /api/config/services/{name} ───────────────────────────────────────
 
+    @page_change(runner, "put_service")
     async def put_service(request: Request) -> JSONResponse:
         if not _get_config_path():
             return _error("config_path not set", status=501)
@@ -157,6 +159,7 @@ def create_config_api_routes(
 
     # ── POST /api/config/services ─────────────────────────────────────────────
 
+    @page_change(runner, "post_service")
     async def post_service(request: Request) -> JSONResponse:
         if not _get_config_path():
             return _error("config_path not set", status=501)
@@ -183,6 +186,7 @@ def create_config_api_routes(
 
     # ── POST /api/config/services/register ───────────────────────────────────
 
+    @page_change(runner, "register_service")
     async def register_service_route(request: Request) -> JSONResponse:
         config_path = _get_config_path()
         if not config_path:
@@ -226,6 +230,7 @@ def create_config_api_routes(
 
     # ── DELETE /api/config/services/{name} ────────────────────────────────────
 
+    @page_change(runner, "delete_service")
     async def delete_service(request: Request) -> JSONResponse:
         config_path = _get_config_path()
         if not config_path:
@@ -253,6 +258,7 @@ def create_config_api_routes(
 
     # ── PUT /api/config/repos/{name} ──────────────────────────────────────────
 
+    @page_change(runner, "put_repo")
     async def put_repo(request: Request) -> JSONResponse:
         if not _get_config_path():
             return _error("config_path not set", status=501)
@@ -273,6 +279,7 @@ def create_config_api_routes(
 
     # ── POST /api/config/repos ────────────────────────────────────────────────
 
+    @page_change(runner, "post_repo")
     async def post_repo(request: Request) -> JSONResponse:
         if not _get_config_path():
             return _error("config_path not set", status=501)
@@ -296,6 +303,7 @@ def create_config_api_routes(
 
     # ── DELETE /api/config/repos/{name} ───────────────────────────────────────
 
+    @page_change(runner, "delete_repo")
     async def delete_repo(request: Request) -> JSONResponse:
         if not _get_config_path():
             return _error("config_path not set", status=501)

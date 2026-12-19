@@ -17,10 +17,11 @@ from starlette.responses import FileResponse, JSONResponse
 from starlette.routing import Route, WebSocketRoute
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from ..core.machine_changes import record
 from .api import create_api_routes
 from .config_api import create_config_api_routes
-from .ws import DashboardWebSocket
 from .static import setup_static
+from .ws import DashboardWebSocket
 
 if TYPE_CHECKING:
     from ..core.runner import ServiceRunner
@@ -40,7 +41,10 @@ class AuthMiddleware:
 
     """
 
-    def __init__(self, app: ASGIApp, token: str = "", strict: bool = False) -> None:
+    def __init__(
+        self, app: ASGIApp, token: str = "", strict: bool = False, runner=None
+    ) -> None:
+        self.runner = runner
         self._app = app
         self._token = token
         self._strict = strict
@@ -86,6 +90,13 @@ class AuthMiddleware:
                 await self._app(scope, receive, send)
                 return
 
+        record(
+            self.runner,
+            "/mcp" if is_mcp else "/api",
+            "access",
+            "mcp" if is_mcp else "page",
+            "refused",
+        )
         if bearer and self._token:
             response = JSONResponse({"error": "forbidden"}, status_code=403)
             await response(scope, receive, send)
@@ -124,7 +135,9 @@ def setup_dashboard(
     """
     middleware: list[Middleware] = []
     if token or strict:
-        middleware.append(Middleware(AuthMiddleware, token=token or "", strict=strict))
+        middleware.append(
+            Middleware(AuthMiddleware, runner=runner, token=token or "", strict=strict)
+        )
 
     ws_handler = DashboardWebSocket(
         runner, token=token, slack_bot=slack_bot, strict=strict
