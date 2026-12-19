@@ -81,6 +81,8 @@ slack:
   bot_token: ${secret:SLACK_BOT_TOKEN}
   app_token: ${secret:SLACK_APP_TOKEN}
   notify_user: U123456
+  admin_user_ids:
+    - U234567
 install:
   configs:
     app-env:
@@ -89,6 +91,10 @@ install:
         - key: API_KEY
           default: ${secret:APP_API_KEY}
 ```
+
+`slack.admin_user_ids` lists additional users who can open the Haniel App Home
+dashboard and use its controls or approve an update. The list defaults to empty.
+The `slack.notify_user` recipient always has access.
 
 References can occupy a whole value or be embedded in a string. They are
 supported in `webhooks[].url`, `slack.bot_token`, `slack.app_token`,
