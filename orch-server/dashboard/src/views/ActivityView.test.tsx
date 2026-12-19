@@ -61,3 +61,33 @@ it('shows loading, retry, unavailable and empty states', async () => {
   view.rerender(<ActivityView refresh={1} nodes={[]} />);
   await screen.findByText('No activity');
 });
+
+it('inserts a late offline replay inside the second page and keeps paging', async () => {
+  const first = Array.from({ length: 50 }, (_, i) => row(150 - i));
+  const second = Array.from({ length: 50 }, (_, i) => row(100 - i));
+  const replay = { ...row(80), cursor: 'time|151', target: 'offline replay' };
+  const refreshed = [...second.slice(0, 20), replay, ...second.slice(20, 49)];
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(reply(first))
+    .mockResolvedValueOnce(reply(second))
+    .mockResolvedValueOnce(reply(first))
+    .mockResolvedValueOnce(reply(refreshed))
+    .mockResolvedValueOnce(reply([row(51), row(50)]))
+    .mockResolvedValueOnce(reply([row(50)]));
+  vi.stubGlobal('fetch', fetch);
+  const view = render(<ActivityView refresh={0} nodes={[]} />);
+  fireEvent.click(await screen.findByText('Load older'));
+  await screen.findByText('repo-51');
+  view.rerender(<ActivityView refresh={1} nodes={[]} />);
+  await screen.findByText('offline replay');
+  const rows = screen.getAllByRole('article');
+  expect(rows[69]).toHaveTextContent('repo-81');
+  expect(rows[70]).toHaveTextContent('offline replay');
+  expect(rows[71]).toHaveTextContent('repo-80');
+  expect(screen.getAllByText('repo-51')).toHaveLength(1);
+  expect(fetch.mock.calls[4][0]).toContain('before=time%7C52');
+  fireEvent.click(screen.getByText('Load older'));
+  await screen.findByText('repo-50');
+  expect(fetch.mock.calls[5][0]).toContain('before=time%7C51');
+  expect(screen.getAllByRole('article')).toHaveLength(102);
+});

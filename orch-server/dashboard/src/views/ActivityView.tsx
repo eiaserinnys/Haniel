@@ -47,15 +47,24 @@ function Records({ machine, refresh, onMachines }: {
     setError(undefined);
     try {
       const current = loaded.current;
-      let before = older ? Array.from(current.keys()).at(-1) : undefined;
+      const oldest = Array.from(current.keys()).at(-1);
+      let before = older ? oldest : undefined;
       const incoming: ActivityRecord[] = [];
-      // A busy hub can add more than one page between refreshes.
+      // Offline machines can replay events anywhere in the loaded time range.
+      // Follow server order through the oldest visible cursor, even on overlap.
       while (true) {
         const { records } = await fetchRecords(machine, before);
-        incoming.push(...records);
         const full = records.length === ACTIVITY_LIMIT;
-        if (older || !current.size || !full || records.some(r => current.has(r.cursor))) {
-          if (older || !current.size) setMore(full);
+        const boundary = older ? -1 : records.findIndex(r => r.cursor === oldest);
+        // Keep the same paging boundary when new events shift the last page.
+        if (boundary >= 0) {
+          incoming.push(...records.slice(0, boundary + 1));
+          setMore(full || boundary < records.length - 1);
+          break;
+        }
+        incoming.push(...records);
+        if (older || !oldest || !full) {
+          setMore(full);
           break;
         }
         before = records.at(-1)?.cursor;
