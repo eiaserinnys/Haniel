@@ -116,6 +116,7 @@ def test_page(tmp_path):
     assert all(r["actor_name"] == "Local page" for r in rows)
     assert all(r["outcome"] == "failed" for r in rows[4:11])
     assert "secret" not in history.path.read_text()
+    assert "404" in rows[4]["detail"]
 
 
 async def test_tools(tmp_path):
@@ -135,6 +136,7 @@ async def test_tools(tmp_path):
         ("Local page", a, "ok") for a in actions
     ] + [("Local page", "restart", "failed")]
     assert "secret" not in str(rows)
+    assert "ValueError" in rows[-1]["detail"]
 
 
 def test_slack(tmp_path):
@@ -184,6 +186,17 @@ def test_slack(tmp_path):
         for uid, outcome in [("U1", "ok"), ("U2", "refused")]
         for a in ["approve", "restart", "pull", "update"]
     ]
+
+    from haniel.core.runner import ServiceRunner
+
+    runner._start_service = Mock(return_value=False)
+    runner.start_service = ServiceRunner.start_service.__get__(runner)
+    body["user"]["id"] = "U1"
+    body["actions"][0]["selected_option"]["value"] = "start:web"
+    handlers["^svc_menu_"](Mock(), body, Mock(), Mock())
+    failed = runner._orch_client.changes.pending().result()[-1]
+    assert (failed["action"], failed["outcome"]) == ("start", "failed")
+    assert "start" in failed["detail"]
 
 
 async def test_offline(tmp_path):
@@ -290,3 +303,103 @@ async def test_failed_send_and_hub_command(dashboard, nodes):
         )
     (row,) = client.changes.pending().result()
     assert row["target"] == "haniel" and row["outcome"] == "ok"
+
+
+@pytest.mark.parametrize("source", ["/mcp", "/api", "Slack"])
+async def test_shutdown_saves_before_signal_and_slow_notification(tmp_path, source):
+    from threading import Event, RLock
+    from haniel.core.runner import ServiceRunner
+
+    runner = machine(tmp_path)
+    history = runner._orch_client.changes
+    runner._state_lock = RLock()
+    runner._state = SimpleNamespace(self_update_pending=True)
+    runner._self_repo = "repo"
+    runner._stop_event = Event()
+    runner.is_running = True
+    runner._snapshot_config_state = Mock(
+        return_value=SimpleNamespace(self_repo="repo", config=Mock())
+    )
+    runner._snapshot_repo_runtime = Mock()
+    runner._self_update_prestager = Mock()
+    runner._prepare_self_update_shutdown = Mock()
+    runner._clear_self_update_pending_state = Mock()
+    runner._ws_handler = None
+    runner.approve_self_update = ServiceRunner.approve_self_update.__get__(runner)
+    ready = Mock()
+    observed = []
+
+    def observe():
+        observed.append(
+            json.loads(history.path.read_text())["records"]
+            if history.path.exists()
+            else []
+        )
+
+    ready.set.side_effect = observe
+    runner._arm_self_update_transition = Mock(return_value=(ready, Event(), Mock()))
+    entered, release = Event(), Event()
+
+    def slow():
+        entered.set()
+        release.wait(3)
+
+    runner._notify_self_update_approved = slow
+    server = HanielMcpServer(runner)
+
+    async def issue(action):
+        if source == "/mcp":
+            await server.call_tool("haniel_" + action, {"service": "haniel"})
+        elif source == "/api":
+            routes, middleware, _ = setup_dashboard(runner)
+
+            def post():
+                with TestClient(
+                    Starlette(routes=routes, middleware=middleware)
+                ) as http:
+                    response = http.post(
+                        "/api/self-update/approve"
+                        if action == "update"
+                        else "/api/self/restart"
+                    )
+                    assert response.status_code == 200
+
+            await asyncio.to_thread(post)
+        else:
+            bot = object.__new__(SlackBot)
+            bot._app_home_controller = runner
+            callback = (
+                runner.approve_self_update
+                if action == "update"
+                else runner.request_restart
+            )
+            await asyncio.to_thread(
+                bot._tracked(callback, {"user": {"id": "U1"}}, action, "haniel")
+            )
+
+    task = asyncio.create_task(issue("update"))
+    try:
+        assert await asyncio.to_thread(entered.wait, 2)
+        assert [r["action"] for r in observed[0]] == ["update"]
+        assert observed[0][0]["detail"] == source
+    finally:
+        release.set()
+        await task
+    runner._restart_requested = Mock()
+    runner._restart_requested.set.side_effect = observe
+    runner.stop = Mock()
+    runner.request_restart = ServiceRunner.request_restart.__get__(runner)
+    await issue("restart")
+    assert [r["action"] for r in observed[1]] == ["update", "restart"]
+    assert history.pending().result() == observed[1]
+    if source != "/mcp":
+        return
+    stalled = Event()
+    history.worker.submit(stalled.wait, 3)
+    try:
+        await asyncio.wait_for(
+            server.call_tool("haniel_restart", {"service": "haniel"}), 1
+        )
+    finally:
+        stalled.set()
+    assert runner.stop.call_count == 2

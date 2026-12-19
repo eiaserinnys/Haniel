@@ -5,6 +5,9 @@ import json
 import logging
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -12,7 +15,17 @@ logger = logging.getLogger(__name__)
 LIMIT = 5000
 
 
-def record(runner, source, action, target, outcome="ok", user=None):
+def record(
+    runner,
+    source,
+    action,
+    target,
+    outcome="ok",
+    user=None,
+    *,
+    reason=None,
+    before_exit=False,
+):
     try:
         changes = getattr(
             getattr(runner, "__dict__", {}).get("_orch_client"), "changes", None
@@ -34,9 +47,14 @@ def record(runner, source, action, target, outcome="ok", user=None):
             action=action,
             target=target if isinstance(target, str) else "",
             outcome=outcome,
-            detail=source + (" operation failed" if outcome == "failed" else ""),
+            detail=f"{source} {reason}" if reason else source,
         )
-        changes.append(row)
+        write = changes.append(row)
+        if before_exit:
+            try:
+                write.result(timeout=0.2)
+            except TimeoutError:
+                logger.warning("Machine history write still pending at shutdown")
     except Exception:
         logger.warning("Could not queue machine history", exc_info=True)
 
@@ -133,7 +151,7 @@ class MachineChanges:
             logger.warning("Machine history update failed", exc_info=True)
 
     def append(self, row):
-        self.worker.submit(self._update, row)
+        return self.worker.submit(self._update, row)
 
     def ack(self, ids):
         self.worker.submit(self._update, None, set(ids))
@@ -174,15 +192,53 @@ class MachineChanges:
             self.worker.submit(setattr, self, "notify", None)
 
 
-def restart_machine(runner, source):
-    # The restart shuts down the requesting event loop. Record in its worker.
+@dataclass
+class LocalChange:
+    runner: object
+    source: str
+    action: str
+    target: str
+    user: dict | None
+    reason: str | None = None
+    submitted: bool = False
+
+    def finish(self, *, before_exit=False):
+        if not self.submitted:
+            self.submitted = True
+            record(
+                self.runner,
+                self.source,
+                self.action,
+                self.target,
+                "failed" if self.reason else "ok",
+                self.user,
+                reason=self.reason,
+                before_exit=before_exit,
+            )
+
+
+# asyncio.to_thread carries the originating request into synchronous runner calls.
+_current: ContextVar[LocalChange | None] = ContextVar("local_change", default=None)
+
+
+def save_before_exit(runner):
+    change = _current.get()
+    if change is not None and change.runner is runner:
+        change.finish(before_exit=True)
+
+
+@contextmanager
+def track(runner, source, action, target, user=None):
+    change = LocalChange(runner, source, action, target, user)
+    token = _current.set(change)
     try:
-        result = runner.request_restart()
-    except Exception:
-        record(runner, source, "restart", "haniel", "failed")
+        yield change
+    except Exception as exc:
+        change.reason = type(exc).__name__
         raise
-    record(runner, source, "restart", "haniel")
-    return result
+    finally:
+        _current.reset(token)
+        change.finish()
 
 
 def page_change(runner, action):
@@ -192,22 +248,18 @@ def page_change(runner, action):
         @wraps(handler)
         async def call(request):
             target = request.path_params.get("name", "haniel")
-            try:
+            with track(runner, "/api", action, target) as change:
                 response = await handler(request)
-            except Exception:
-                record(runner, "/api", action, target, "failed")
-                raise
-            if action in ("post_service", "post_repo", "register_service"):
-                try:
-                    target = (await request.json()).get("name") or "haniel"
-                except (ValueError, AttributeError, RuntimeError):
-                    pass
-            failed = (
-                response.status_code >= 400
-                or json.loads(response.body).get("ok") is False
-            )
-            record(runner, "/api", action, target, "failed" if failed else "ok")
-            return response
+                if action in ("post_service", "post_repo", "register_service"):
+                    try:
+                        change.target = (await request.json()).get("name") or "haniel"
+                    except (ValueError, AttributeError, RuntimeError):
+                        pass
+                if response.status_code >= 400:
+                    change.reason = f"HTTP {response.status_code}"
+                elif json.loads(response.body).get("ok") is False:
+                    change.reason = "service did not start"
+                return response
 
         return call
 

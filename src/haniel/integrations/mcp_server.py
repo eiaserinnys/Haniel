@@ -21,7 +21,7 @@ from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING, Any, Optional
 from urllib.parse import parse_qs, urlparse
 
-from ..core.machine_changes import record, restart_machine
+from ..core.machine_changes import track
 from ..core.service_lifecycle import (
     SELF_RESTART_NOTICE,
     RepoInUseError,
@@ -516,8 +516,6 @@ class HanielMcpServer:
 
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> str:
         action = name.removeprefix("haniel_")
-        if name == "haniel_restart" and arguments.get("service") == "haniel":
-            return await self._self_restart()
         if action not in {
             "restart",
             "stop",
@@ -544,13 +542,8 @@ class HanielMcpServer:
             or arguments.get("name")
             or "haniel"
         )
-        try:
-            result = await self._dispatch_tool(name, arguments)
-        except Exception:
-            record(self.runner, "/mcp", action, target, "failed")
-            raise
-        record(self.runner, "/mcp", action, target)
-        return result
+        with track(self.runner, "/mcp", action, target):
+            return await self._dispatch_tool(name, arguments)
 
     async def _dispatch_tool(self, name, arguments):
         """Call a tool by name.
@@ -564,6 +557,8 @@ class HanielMcpServer:
         """
         if name == "haniel_restart":
             service = arguments.get("service", "")
+            if service == "haniel":
+                return await self._self_restart()
             return await self._restart_service(service)
         elif name == "haniel_stop":
             service = arguments.get("service", "")
@@ -879,14 +874,12 @@ class HanielMcpServer:
 
     async def _self_update(self) -> str:
         """Pre-stage Haniel's exact remote target, then defer exit(10)."""
-        loop = asyncio.get_running_loop()
-
         self_repo = getattr(self.runner, "_self_repo", None)
         if not self_repo:
             raise McpToolError("No self repo configured")
         with self.runner._state_lock:
             self.runner._state.self_update_pending = True
-        result = await loop.run_in_executor(None, self.runner.approve_self_update)
+        result = await asyncio.to_thread(self.runner.approve_self_update)
         return f"{result} {SELF_RESTART_NOTICE}"
 
     async def _check_updates(self) -> str:
@@ -1004,8 +997,7 @@ class HanielMcpServer:
         Delegates to runner.request_restart() which signals the main
         thread to exit with code 11 for the wrapper script to handle.
         """
-        loop = asyncio.get_running_loop()
-        result = await loop.run_in_executor(None, restart_machine, self.runner, "/mcp")
+        result = await asyncio.to_thread(self.runner.request_restart)
         return f"{result} {SELF_RESTART_NOTICE}"
 
     async def start(self) -> None:

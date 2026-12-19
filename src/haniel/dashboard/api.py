@@ -14,7 +14,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from ..core.logs import get_log_tail
-from ..core.machine_changes import page_change, restart_machine
+from ..core.machine_changes import page_change
 from ..core.service_lifecycle import (
     disable_service,
     enable_service,
@@ -223,8 +223,7 @@ def create_api_routes(
         if name not in _get_repo_names():
             return _error(f"Repository not found: {name}", status=404)
         try:
-            loop = asyncio.get_running_loop()
-            outcome = await loop.run_in_executor(None, runner.trigger_pull, name)
+            outcome = await asyncio.to_thread(runner.trigger_pull, name)
 
             repo_state = runner._repo_states.get(name)
             new_head = repo_state.last_head if repo_state else None
@@ -248,8 +247,7 @@ def create_api_routes(
     @page_change(runner, "update")
     async def self_update_approve(request: Request) -> JSONResponse:
         try:
-            loop = asyncio.get_running_loop()
-            result = await loop.run_in_executor(None, runner.approve_self_update)
+            result = await asyncio.to_thread(runner.approve_self_update)
             return JSONResponse({"ok": True, "message": result})
         except Exception as e:
             return _error(str(e))
@@ -272,10 +270,10 @@ def create_api_routes(
 
     # ── POST /api/self/restart ──────────────────────────────────────────────
 
+    @page_change(runner, "restart")
     async def self_restart(request: Request) -> JSONResponse:
         try:
-            loop = asyncio.get_running_loop()
-            result = await loop.run_in_executor(None, restart_machine, runner, "/api")
+            result = await asyncio.to_thread(runner.request_restart)
             return JSONResponse({"ok": True, "message": result})
         except Exception as e:
             return _error(str(e))

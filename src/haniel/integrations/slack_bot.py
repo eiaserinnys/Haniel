@@ -24,7 +24,7 @@ from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
 
 from ..config.model import SlackBotConfig
-from ..core.machine_changes import record
+from ..core.machine_changes import record, track
 from ..core.thread_shutdown import join_thread_with_timeout
 
 logger = logging.getLogger(__name__)
@@ -55,7 +55,7 @@ class AppHomeController(Protocol):
 
     def get_status(self) -> dict: ...
     def restart_service(self, name: str) -> str: ...
-    def start_service(self, name: str) -> None: ...
+    def start_service(self, name: str) -> bool: ...
     def stop_service(self, name: str) -> None: ...
     def enable_service(self, name: str) -> str: ...
     def trigger_pull(self, repo: str) -> None: ...
@@ -506,13 +506,8 @@ class SlackBot:
             return callback
 
         def run(*args):
-            try:
-                result = callback(*args)
-            except Exception:
-                record(controller, "Slack", action, target, "failed", body.get("user"))
-                raise
-            record(controller, "Slack", action, target, user=body.get("user"))
-            return result
+            with track(controller, "Slack", action, target, body.get("user")):
+                return callback(*args)
 
         return run
 
@@ -570,19 +565,21 @@ class SlackBot:
                 self._publish_admin_only_home(client, user_id)
                 return
             try:
-                if command == "restart":
-                    controller.restart_service(target)
-                elif command == "start":
-                    controller.start_service(target)
-                elif command == "stop":
-                    controller.stop_service(target)
-                elif command == "enable":
-                    controller.enable_service(target)
-                record(controller, "Slack", command, target, user=body.get("user"))
+                with track(
+                    controller, "Slack", command, target, body.get("user")
+                ) as change:
+                    if command == "restart":
+                        controller.restart_service(target)
+                    elif command == "start":
+                        if controller.start_service(target) is False:
+                            change.reason = "service did not start"
+                    elif command == "stop":
+                        controller.stop_service(target)
+                    elif command == "enable":
+                        controller.enable_service(target)
                 # Refresh the App Home view after successful action
                 self._refresh_home_view(controller, client, user_id, logger)
             except Exception as e:
-                record(controller, "Slack", command, target, "failed", body.get("user"))
                 logger.error("svc_menu action failed: %s", e)
                 client.chat_postEphemeral(
                     channel=user_id,
@@ -623,7 +620,15 @@ class SlackBot:
                 # Refresh the App Home view after action
                 self._refresh_home_view(controller, client, user_id, logger)
             except Exception as e:
-                record(controller, "Slack", command, target, "failed", body.get("user"))
+                record(
+                    controller,
+                    "Slack",
+                    command,
+                    target,
+                    "failed",
+                    body.get("user"),
+                    reason=type(e).__name__,
+                )
                 logger.error("update_repo action failed: %s", e)
                 client.chat_postEphemeral(
                     channel=user_id,
