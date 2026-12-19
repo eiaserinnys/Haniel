@@ -91,3 +91,21 @@ it('inserts a late offline replay inside the second page and keeps paging', asyn
   expect(fetch.mock.calls[5][0]).toContain('before=time%7C51');
   expect(screen.getAllByRole('article')).toHaveLength(102);
 });
+
+it('distinguishes service commands and keeps machine detail apart from attribution', async () => {
+  const command = { action: 'service_command', target: 'web', outcome: 'sent' };
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(reply([
+    { ...row(4), ...command, detail: 'restart' },
+    { ...row(3), ...command, detail: 'stop' },
+    { ...row(2), detail: 'Local page: timeout', reported_by: { agent: 'robot' } },
+    { ...row(1), detail: null },
+  ])));
+  render(<ActivityView refresh={0} nodes={[]} />);
+  const rows = await screen.findAllByRole('article');
+  expect(rows[0]).toHaveTextContent('service command · restart · web');
+  expect(rows[1]).toHaveTextContent('service command · stop · web');
+  expect(within(rows[2]).getByText('Local page: timeout')).toBeVisible();
+  expect(within(rows[2]).getByText('reported: agent robot')).toBeVisible();
+  expect(within(rows[2]).getByText('Google user')).toBeVisible();
+  expect(within(rows[3]).getByText('repo-1').parentElement).toHaveTextContent(/^approve · repo-1$/);
+});

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Empty, LoadError, Skeleton } from '@/components/shared/LoadStates';
 import { Status } from '@/components/shared/Status';
 import { ACTIVITY_LIMIT, ApiError, fetchRecords } from '@/lib/api';
@@ -40,6 +40,18 @@ function Records({ machine, refresh, onMachines }: {
   const loading = useRef(false);
   const loaded = useRef(new Map<string, ActivityRecord>());
 
+  const ledger = useRef<HTMLDivElement>(null);
+  const anchor = useRef<{ row: Element; scroller: HTMLElement; top: number } | null>(null);
+
+  useLayoutEffect(() => {
+    const saved = anchor.current;
+    anchor.current = null;
+    if (!saved) return;
+    // Native scroll anchoring may already have kept this row in place.
+    const shift = saved.row.getBoundingClientRect().top - saved.top;
+    if (shift) saved.scroller.scrollTop += shift;
+  }, [rows]);
+
   const load = useCallback(async (older = false) => {
     if (loading.current) return;
     loading.current = true;
@@ -73,6 +85,12 @@ function Records({ machine, refresh, onMachines }: {
       const merged = new Map(older ? [...current, ...entries] : [...entries, ...current]);
       loaded.current = merged;
       const list = [...merged.values()];
+      const scroller = ledger.current?.closest('main');
+      if (!older && scroller && scroller.scrollTop > 0 && ledger.current) {
+        const top = scroller.getBoundingClientRect().top;
+        const row = Array.from(ledger.current.children).find(el => el.getBoundingClientRect().bottom > top);
+        if (row) anchor.current = { row, scroller, top: row.getBoundingClientRect().top };
+      }
       setRows(list);
       if (!machine) onMachines([...new Set(list.flatMap(r => r.node_id ? [r.node_id] : []))]);
     } catch (err) {
@@ -90,7 +108,7 @@ function Records({ machine, refresh, onMachines }: {
     {error && <LoadError what="activity" detail="The hub did not return records."
       onRetry={() => load(error === 'older')} />}
     {!rows && !error && <Skeleton rows={5} />}
-    {rows && <div className="ledger">
+    {rows && <div ref={ledger} className="ledger">
       {!rows.length && <Empty title="No activity" text="No changes recorded." />}
       {rows.map(row => <ActivityRow key={row.cursor} row={row} />)}
     </div>}
@@ -111,7 +129,11 @@ function ActivityRow({ row }: { row: ActivityRecord }) {
       </span>
       <div className="h-main">
         <strong>{row.actor_name}</strong>
-        <div>{row.action.replaceAll('_', ' ')} · <span>{row.target}</span></div>
+        <div>
+          {row.action.replaceAll('_', ' ')} · {row.action === 'service_command' && row.detail && <>{row.detail} · </>}
+          <span>{row.target}</span>
+        </div>
+        {row.action !== 'service_command' && row.detail && <div>{row.detail}</div>}
         <div className="r-meta">
           {row.node_id && <span>{row.node_id}</span>}
         </div>

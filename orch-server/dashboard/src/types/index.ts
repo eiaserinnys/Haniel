@@ -232,6 +232,7 @@ export type LoadState =
   | { status: 'error'; detail: string };
 
 export interface ActivityRecord {
+  detail: string | null;
   cursor: string;
   at: string;
   node_id: string | null;
