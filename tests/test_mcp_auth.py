@@ -187,3 +187,50 @@ async def test_strict_local_mcp_initialize(tmp_path):
         )
         assert response.status_code == 200
         assert "serverInfo" in response.text
+
+
+async def test_access_warning_follows_running_server_until_restart(tmp_path):
+    import json
+
+    from click.testing import CliRunner
+    from haniel.cli import main
+    from haniel.config import load_config
+
+    path = tmp_path / "haniel.yaml"
+    initial = "mcp: {enabled: true}\nservices: {}\ndashboard:\n  enabled: true\n  token: secret\n"
+    path.write_text(initial)
+
+    def check(client, locked):
+        response = client.get("/api/status", headers={"Authorization": "Bearer secret"})
+        assert response.status_code == 200
+        warning = response.json()["access_warning"]
+        assert bool(warning) is not locked
+        assert (client.get("/mcp", follow_redirects=False).status_code == 401) is locked
+        with client.websocket_connect("/ws?token=secret") as ws:
+            assert ws.receive_json()["status"]["access_warning"] == warning
+        with (
+            patch("haniel.commands.status._find_owner", return_value=(True, 123, None)),
+            patch("haniel.commands.status.httpx.get", return_value=response),
+        ):
+            cli = CliRunner()
+            result = cli.invoke(main, ["status", str(path)])
+            assert result.exit_code == 0
+            assert ("Warning:" in result.output) is not locked
+            if warning:
+                assert warning in result.output
+            data = cli.invoke(main, ["status", "--json", str(path)])
+            assert json.loads(data.output)["access_warning"] == warning
+
+    for restarted in (False, True):
+        runner = ServiceRunner(load_config(path), config_dir=tmp_path, config_path=path)
+        with patch("uvicorn.Server") as server:
+            server.return_value.serve = AsyncMock()
+            await HanielMcpServer(runner).start()
+            app = server.call_args.args[0].app
+        with TestClient(app, client=("127.0.0.1", 50000)) as client:
+            check(client, restarted)
+            path.write_text(initial if restarted else initial + "  require_key: true\n")
+            check(client, restarted)
+            runner.reload_config()
+            assert bool(runner.config.dashboard.require_key) is not restarted
+            check(client, restarted)

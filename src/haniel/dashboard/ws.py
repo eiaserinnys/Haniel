@@ -46,9 +46,8 @@ class DashboardWebSocket:
 
         Args:
             runner: ServiceRunner instance to expose via WS broadcast
-                URL (``/ws?token=...``).
+            token: Page key supplied in the upgrade URL (``/ws?token=...``).
             strict: Reject all upgrades if the key is missing.
-                and the backward-compat path used by existing tests).
             slack_bot: Optional SlackBot that receives service crash notifications
         """
         self.runner = runner

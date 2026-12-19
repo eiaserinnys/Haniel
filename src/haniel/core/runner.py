@@ -558,6 +558,7 @@ class ServiceRunner:
 
         # MCP server (lazy initialized)
         self._mcp_server = None
+        self.mcp_access_warning: str | None = None
 
         # WebSocket handler (set by MCP server after dashboard setup)
         self._ws_handler = None
@@ -5913,7 +5914,7 @@ class ServiceRunner:
                 else None,
                 "poll_count": self._state.poll_count,
                 "poll_interval": config_snapshot.config.poll_interval,
-                "access_warning": config_snapshot.config.access_warning(),
+                "access_warning": self.mcp_access_warning,
                 "services": service_status,
                 "pending_restarts": pending_restarts,
                 "dependency_graph": dependency_graph,

@@ -377,7 +377,8 @@ def status(config: Path | None, as_json: bool) -> None:
         sys.exit(1)
 
     report = collect_status(config, haniel_config)
-    if not as_json and (warning := haniel_config.access_warning()):
+    warning = report.access_warning(haniel_config)
+    if not as_json and warning:
         click.echo(f"Warning: {warning}")
 
     if as_json:

@@ -1057,11 +1057,12 @@ class HanielMcpServer:
             ]
 
             # Attach dashboard routes only when explicitly enabled in config
-            dashboard_cfg = self.runner.config.dashboard
+            config = self.runner.config
+            dashboard_cfg = config.dashboard
+            # Reload replaces the runner config, but these routes keep their startup policy.
+            self.runner.mcp_access_warning = config.access_warning()
             token = (
-                self.runner.config.resolve_secret(
-                    dashboard_cfg.token, "dashboard.token"
-                )
+                config.resolve_secret(dashboard_cfg.token, "dashboard.token")
                 if dashboard_cfg is not None
                 else None
             )
@@ -1073,7 +1074,7 @@ class HanielMcpServer:
                 logger.error(
                     "dashboard.require_key is true but dashboard.token is missing. Access denied."
                 )
-            elif warning := self.runner.config.access_warning():
+            elif warning := self.runner.mcp_access_warning:
                 logger.warning(warning)
             ws_handler = None
             middleware = []
