@@ -21,3 +21,50 @@ The hub warns at startup, the dashboard shows a warning, and the nodes
 response includes `"keyless": true` (false when protected).
 
 See [the multi-admin design](../docs/design/multi-admin.md).
+
+## Change history
+
+Upgrade the hub before the machines. Older machines can keep using their
+existing approval and automatic permit messages. An old hub ignores the new
+records message and cannot acknowledge delivery.
+
+Set `ORCH_HISTORY_RETENTION_DAYS` to a positive integer (default 365). The
+hub removes older entries at startup and hourly. There is no operation to
+edit or remove an individual entry. A failed write is logged and the action
+continues. Repeated authentication refusals for the same action, target,
+machine, method and actor kind are grouped for an hour. Unauthenticated
+`/api/*` refusals group unknown paths under `/api/*` (and non-standard methods
+under `OTHER`), `/ws/node` refusals record `node_id` only for known machines,
+and `GET /auth/logout` records sign-out only when a valid session exists.
+
+Use the approval key for `GET /api/orch/records`. The read key cannot open
+it. The `records` array is newest first. Set `limit` (1–500, default 50),
+filter by `node_id`, and pass the last row's URL-encoded `cursor` as `before`
+for the next page. A timestamp with a UTC offset also works as an exclusive
+cutoff. Each row identifies its source (`hub` or `machine`).
+
+For hub approvals the hub checks the key and the signed Google session.
+A valid session identifies the email. Otherwise the actor is the approval
+key, or “No key” on an unprotected hub. A cookie alone grants no access.
+The optional `approved_by` on approve is saved as `reported_approved_by`.
+Approve, reject, approve-all and service commands also accept a `reported_by`
+object with string fields `agent`, `session` and `person`. These claims are
+limited to 256 characters each and never determine the actor.
+
+### Machine reports
+
+Send up to 100 records on the authenticated node socket. Use the connected
+machine's name, a stable entry ID unique on that machine, and timestamps
+with a UTC offset. The machine supplies the actor for these rows. Keep
+credentials out of all fields. Use null for an absent actor ID or detail.
+
+```json
+{"type":"change_records","node_id":"worker-1","records":[{"entry_id":"evt-1","at":"2026-12-18T10:00:00Z","actor_kind":"local","actor_name":"Local page","actor_id":null,"action":"restart","target":"web","outcome":"sent","detail":null}]}
+```
+
+The hub replies only on the sending connection. Retry unacknowledged IDs.
+Replays are acknowledged again and stored once per machine.
+
+```json
+{"type":"change_records_ack","entry_ids":["evt-1"]}
+```

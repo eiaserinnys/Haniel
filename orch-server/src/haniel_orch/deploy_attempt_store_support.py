@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from .change_history import Actor
+
 
 from .deploy_attempt_intake import (
     CLOSURE_FAILED,
@@ -32,7 +34,7 @@ class DeployAttemptStoreSupport:
         orchestrator_attempt_id: str,
         connection_generation: str,
         source: str,
-        approved_by: str,
+        approved_by: str | Actor,
         deadline_at: str,
         mode: str,
         probe: dict[str, Any] | None = None,
@@ -51,6 +53,9 @@ class DeployAttemptStoreSupport:
             (event["deploy_id"],),
         )
         attempt_seq = (await cursor.fetchone())[0]
+        actor = approved_by if isinstance(approved_by, Actor) else None
+        if actor:
+            approved_by = actor.name
         await attempt_steps.create_attempt(
             self._db,
             orchestrator_attempt_id=orchestrator_attempt_id,
@@ -62,6 +67,8 @@ class DeployAttemptStoreSupport:
             source=source,
             execution_mode=mode,
             approved_by=approved_by,
+            approved_by_kind=actor.kind if actor else None,
+            approved_by_user_id=actor.user_id if actor else None,
             probe_id=probe and probe["probe_id"],
             connection_generation=connection_generation,
             proposal_fingerprint=proposal and proposal.fingerprint,

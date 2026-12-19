@@ -6,7 +6,7 @@ import json
 from enum import Enum
 from typing import Any, Literal, Union, get_args
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import AwareDatetime, BaseModel, Field, model_validator
 
 from .protocol_base import StrictMessage
 
@@ -42,6 +42,7 @@ SERVER_DEPLOY_PLAN_REASON_INVENTORY = frozenset(get_args(DeployPlanReason))
 
 from .protocol_server import (  # noqa: E402, F401 (서버에서 노드로 가는 글. 호출부는 여기서 가져온다)
     AcceptedDeployAttemptAck,
+    ChangeRecordsAck,
     DeployApproval,
     DeployAttemptAck,
     DeployPlanProbe,
@@ -348,8 +349,27 @@ class ServiceCommandResult(BaseModel):
     result: Any = None
 
 
+class ChangeRecord(StrictMessage):
+    entry_id: str = Field(min_length=1, max_length=512)
+    at: AwareDatetime
+    actor_kind: str
+    actor_name: str
+    actor_id: str | None
+    action: str
+    target: str
+    outcome: str
+    detail: str | None
+
+
+class ChangeRecords(StrictMessage):
+    type: Literal["change_records"] = "change_records"
+    node_id: str
+    records: list[ChangeRecord] = Field(max_length=100)
+
+
 # Union types
 OrchestratorMessage = Union[
+    ChangeRecordsAck,
     DeployApproval,
     DeployPlanProbe,
     AcceptedDeployAttemptAck,
@@ -360,6 +380,7 @@ OrchestratorMessage = Union[
     ServiceCommand,
 ]
 NodeMessage = Union[
+    ChangeRecords,
     NodeHello,
     ChangeNotification,
     NodeStatus,
@@ -377,6 +398,7 @@ NodeMessage = Union[
 # Type dispatch map for parse_node_message
 _NODE_MESSAGE_TYPES: dict[str, type[NodeMessage]] = {
     "node_hello": NodeHello,
+    "change_records": ChangeRecords,
     "change_notification": ChangeNotification,
     "node_status": NodeStatus,
     "deploy_result": DeployResult,

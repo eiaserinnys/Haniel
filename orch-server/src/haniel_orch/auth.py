@@ -20,6 +20,8 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
+from .change_history import Actor, UNKNOWN
+
 logger = logging.getLogger(__name__)
 
 SESSION_COOKIE = "orch_session"
@@ -47,8 +49,25 @@ class AuthConfig:
         ).hexdigest()
         return base64.urlsafe_b64encode(payload.encode()).decode() + "." + sig
 
+    def session_actor(self, request: Request) -> Actor | None:
+        token = request.cookies.get(SESSION_COOKIE, "")
+        if not self.session_secret or not token:
+            return None
+        try:
+            encoded, signature = token.split(".")
+            payload = base64.b64decode(encoded, altchars=b"-_", validate=True)
+            expected = hmac.digest(self.session_secret.encode(), payload, "sha256").hex()
+            if not hmac.compare_digest(signature, expected):
+                return None
+            data = json.loads(payload)
+            if data["exp"] > time.time() and data["email"] == self.allowed_email:
+                return Actor("google", data["email"], data["email"])
+        except (ValueError, TypeError, KeyError):
+            return None
+        return None
 
-def create_auth_routes(config: AuthConfig) -> list[Route]:
+
+def create_auth_routes(config: AuthConfig, history=None) -> list[Route]:
     """Create authentication routes for Google OAuth flow."""
 
     async def login(request: Request) -> Response:
@@ -66,6 +85,16 @@ def create_auth_routes(config: AuthConfig) -> list[Route]:
         return RedirectResponse(url)
 
     async def callback(request: Request) -> Response:
+        response = await exchange(request)
+        if history:
+            if response.status_code == 302:
+                email = config.allowed_email
+                await history.append(Actor("google", email, email), "sign_in", "hub", "success")
+            else:
+                await history.append(UNKNOWN, "sign_in", "hub", "refused")
+        return response
+
+    async def exchange(request: Request) -> Response:
         """Handle Google OAuth callback: exchange code, verify email, set cookie."""
         code = request.query_params.get("code")
         if not code:
@@ -132,6 +161,10 @@ def create_auth_routes(config: AuthConfig) -> list[Route]:
         """Clear session cookie and redirect to login."""
         response = RedirectResponse("/auth/login")
         response.delete_cookie(SESSION_COOKIE)
+        if history:
+            actor = config.session_actor(request)
+            if actor is not None:
+                await history.append(actor, "sign_out", "hub", "success")
         return response
 
     return [

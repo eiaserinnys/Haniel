@@ -20,7 +20,10 @@ from .inspection_notice_sender import InspectionNoticeSender
 from .node_disconnect_workflow import NodeDisconnectWorkflow
 from .node_registry import NodeRegistry
 from .push import NullPushService, PushService
+from .change_history import AUTOMATIC, READ, UNKNOWN, Actor, ChangeHistory
 from .protocol import (
+    ChangeRecords,
+    ChangeRecordsAck,
     ChangeNotification,
     DeployAttemptReceived,
     DeployAttemptTerminal,
@@ -61,13 +64,17 @@ class WebSocketHub(HubCanonicalFlows, HubServiceCommands):
         self_update_postpone_sec: float = 21600.0,
         pending_node_absent_sec: float = 1209600.0,
         inspection_notice_sender: InspectionNoticeSender | None = None,
+        history: ChangeHistory | None = None,
+        auth_read_token: str = "",
     ) -> None:
         self._registry = registry
         self._store = store
+        self.history = history or ChangeHistory(store, secrets=(token, auth_bearer_token))
         self._token = token
         self.machine_lock = asyncio.Lock()
         self._push: PushService = push_service or NullPushService()
         self._auth_bearer_token = auth_bearer_token
+        self._auth_read_token = auth_read_token
         self._pending_node_absent_sec = pending_node_absent_sec
         self._inspection_notice_sender = inspection_notice_sender
         self._dashboard_connections: set[WebSocket] = set()
@@ -91,6 +98,7 @@ class WebSocketHub(HubCanonicalFlows, HubServiceCommands):
             attempt_timeout_sec=deploy_timeout_sec,
             terminal_callback=self._on_deploy_terminal,
             node_protocol=self._registry.deploy_protocol,
+            history=self.history,
         )
         self._disconnects = NodeDisconnectWorkflow(
             self._registry,
@@ -114,7 +122,7 @@ class WebSocketHub(HubCanonicalFlows, HubServiceCommands):
             return True  # auth disabled — backward compat for tests
         if not token:
             return False
-        return hmac.compare_digest(token, self._auth_bearer_token)
+        return hmac.compare_digest(token.encode(), self._auth_bearer_token.encode())
 
     async def handle_node_ws(self, websocket: WebSocket) -> None:
         """Handle a node WebSocket connection lifecycle."""
@@ -126,30 +134,46 @@ class WebSocketHub(HubCanonicalFlows, HubServiceCommands):
             msg = parse_node_message(raw)
         except Exception:
             logger.warning("Node WS: invalid first message")
+            await self.history.append(UNKNOWN, "join", "/ws/node", "refused")
             await websocket.close(code=4001, reason="invalid hello")
             return
 
         if not isinstance(msg, NodeHello):
+            await self.history.append(UNKNOWN, "join", "/ws/node", "refused")
             await websocket.close(code=4001, reason="expected node_hello")
             return
 
+        authenticated = False
+        refused_node = None
         async with self.machine_lock:
-            if not await self._store.machine_keys.authenticate(msg.node_id, msg.token, self._token):
-                await websocket.close(code=4001, reason="auth failed")
-                return
+            if await self._store.machine_keys.authenticate(msg.node_id, msg.token, self._token):
+                authenticated = True
+                # 2. Register node
+                node_id = msg.node_id
+                previous = self._registry.get_node(node_id)
+                connection_lease = await self.deploy_coordinator.register_connection(
+                    node_id,
+                    activate=lambda lease: self._registry.register(
+                        websocket,
+                        msg,
+                        lease.generation,
+                        lease.connection_token,
+                    ),
+                )
+            elif await self._store.machine_keys.is_known(msg.node_id):
+                refused_node = msg.node_id
 
-            # 2. Register node
-            node_id = msg.node_id
-            previous = self._registry.get_node(node_id)
-            connection_lease = await self.deploy_coordinator.register_connection(
-                node_id,
-                activate=lambda lease: self._registry.register(
-                    websocket,
-                    msg,
-                    lease.generation,
-                    lease.connection_token,
-                ),
+        if not authenticated:
+            await self.history.append(
+                UNKNOWN,
+                "join",
+                "/ws/node",
+                "refused",
+                node_id=refused_node,
+                machine_key=msg.token,
             )
+            await websocket.close(code=4001, reason="auth failed")
+            return
         if previous is not None and previous.websocket is not websocket:
             try:
                 await previous.websocket.close(code=4000, reason="node reconnected")
@@ -203,7 +227,19 @@ class WebSocketHub(HubCanonicalFlows, HubServiceCommands):
                     )
                     continue
 
-                if isinstance(incoming, ChangeNotification):
+                if isinstance(incoming, ChangeRecords):
+                    ids = []
+                    for row in incoming.records:
+                        saved = await self.history.append(
+                            Actor(row.actor_kind, row.actor_name, row.actor_id),
+                            row.action, row.target, row.outcome, detail=row.detail,
+                            node_id=node_id, entry_id=row.entry_id, at=row.at,
+                            machine_key=msg.token,
+                        )
+                        if saved:
+                            ids.append(row.entry_id)
+                    await websocket.send_text(ChangeRecordsAck(entry_ids=ids).model_dump_json())
+                elif isinstance(incoming, ChangeNotification):
                     await self._handle_change_notification(incoming)
                 elif isinstance(incoming, NodeStatus):
                     await self._registry.heartbeat(
@@ -226,6 +262,12 @@ class WebSocketHub(HubCanonicalFlows, HubServiceCommands):
                         continue
                     try:
                         await self._handle_node_deploy_report(incoming)
+                        if incoming.trigger == "startup" and incoming.phase != "started":
+                            await self.history.append(
+                                AUTOMATIC, "startup", incoming.deploy_id, incoming.phase,
+                                node_id=node_id, entry_id="startup:" + incoming.node_attempt_id,
+                                machine_key=msg.token,
+                            )
                     except Exception as e:
                         logger.warning(
                             "Ignoring failed node deploy report: "
@@ -276,6 +318,8 @@ class WebSocketHub(HubCanonicalFlows, HubServiceCommands):
         """Handle a dashboard WebSocket connection with optional token auth."""
         token = websocket.query_params.get("token")
         if not self._verify_dashboard_token(token):
+            read_key = token and hmac.compare_digest(token.encode(), self._auth_read_token.encode())
+            await self.history.append(READ if read_key else UNKNOWN, "dashboard", "/ws/dashboard", "refused")
             await websocket.close(code=4001, reason="auth failed")
             return
 
@@ -473,6 +517,7 @@ class WebSocketHub(HubCanonicalFlows, HubServiceCommands):
         # 훑기가 실패해도 끊김 판정은 계속 돌아야 한다
         await self._sweep_absent_node_requests_safely()
         # 훑기와 상태 보정이 끝난 뒤, 원장 줄이 없는 잠긴 열린 요청을 채운다. 그 뒤 보내기 루프를 켠다
+        await self.history.sweep()
         await self._record_startup_inspection_notices_safely()
         if self._inspection_notice_sender is not None:
             self._inspection_notice_sender.start()
@@ -496,6 +541,7 @@ class WebSocketHub(HubCanonicalFlows, HubServiceCommands):
                     # 실패해도 다음 시각을 한 시간 뒤로 민다. 30초마다 다시 시도하며 로그를 쏟지 않게 한다
                     next_absent_sweep = time.monotonic() + _ABSENT_SWEEP_INTERVAL_SEC
                     await self._sweep_absent_node_requests_safely()
+                    await self.history.sweep()
 
         self._heartbeat_task = asyncio.create_task(_check_loop())
 

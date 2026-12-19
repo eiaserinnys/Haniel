@@ -88,6 +88,12 @@ class MachineKeys:
             )
             await self.db.commit()
 
+    async def is_known(self, name):
+        rows = await self.db.execute_fetchall(
+            "SELECT 1 FROM machine_keys WHERE machine=? LIMIT 1", (name,)
+        )
+        return bool(rows)
+
     async def machines(self):
         rows = await self.db.execute_fetchall(
             "SELECT machine,last_auth,created,first_used FROM machine_keys ORDER BY machine"

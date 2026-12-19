@@ -12,6 +12,8 @@ from typing import Any
 
 import aiosqlite
 
+from .change_history import Actor
+
 from .deploy_attempt_belief_store import DeployAttemptBeliefStore
 from .deploy_attempt_generation_store import DeployAttemptGenerationStore
 from .deploy_attempt_history import DeployAttemptHistory
@@ -144,6 +146,14 @@ class DeployAttemptStore(
                 await self._db.rollback()
                 raise
 
+    async def _begin_result(self, attempt_id: str) -> dict[str, Any]:
+        """Keep attribution metadata on the stored attempt and out of permit results."""
+        attempt = await self._attempt(attempt_id)
+        if attempt is None:
+            raise RuntimeError("new attempt disappeared")
+        del attempt["approved_by_kind"], attempt["approved_by_user_id"]
+        return attempt
+
     async def begin_normal_attempt(
         self,
         *,
@@ -152,7 +162,7 @@ class DeployAttemptStore(
         connection_generation: str,
         current_generation: str,
         source: str,
-        approved_by: str,
+        approved_by: str | Actor,
         deadline_at: str,
         node_protocol: int | None = None,
     ) -> dict[str, Any]:
@@ -184,8 +194,8 @@ class DeployAttemptStore(
                     node_protocol=node_protocol,
                 )
                 await self._db.commit()
-                attempt = await self._attempt(orchestrator_attempt_id)
-                return {**attempt, "todo": list(todo)}  # type: ignore[dict-item]
+                attempt = await self._begin_result(orchestrator_attempt_id)
+                return {**attempt, "todo": list(todo)}
             except Exception:
                 await self._db.rollback()
                 raise
@@ -196,7 +206,7 @@ class DeployAttemptStore(
         *,
         orchestrator_attempt_id: str,
         source: str,
-        approved_by: str,
+        approved_by: str | Actor,
         deadline_at: str,
         current_generation: str,
         node_protocol: int | None = None,
@@ -345,7 +355,7 @@ class DeployAttemptStore(
                 await self._db.commit()
                 return {
                     "status": "begun",
-                    "attempt": await self._attempt(orchestrator_attempt_id),
+                    "attempt": await self._begin_result(orchestrator_attempt_id),
                     "todo": list(todo),
                 }
             except Exception:

@@ -13,6 +13,7 @@ import asyncio
 from typing import Awaitable, Callable
 from uuid import uuid4
 
+from .change_history import AUTOMATIC, Actor, ChangeHistory
 from .connection_lifecycle import (
     ActiveConnection,
     ConnectionState,
@@ -62,8 +63,10 @@ class DeployAttemptCoordinator(
         attempt_timeout_sec: float,
         terminal_callback: TerminalCallback | None = None,
         node_protocol: NodeProtocol | None = None,
+        history: ChangeHistory | None = None,
     ) -> None:
         self._store = store
+        self._history = history or ChangeHistory(store)
         self._send = send
         self._broadcast = broadcast
         self._connection_present = connection_present
@@ -74,7 +77,7 @@ class DeployAttemptCoordinator(
         self._node_protocol: NodeProtocol = node_protocol or (lambda _node_id: None)
         self._coordination_lock = asyncio.Lock()
         self._connections: dict[str, ConnectionState] = {}
-        self._probe_context: dict[str, tuple[str, str, asyncio.Future[str] | None]] = {}
+        self._probe_context: dict[str, tuple[str, str | Actor, asyncio.Future[str] | None]] = {}
         self._timers: dict[str, asyncio.Task[None]] = {}
 
     @property
@@ -108,7 +111,7 @@ class DeployAttemptCoordinator(
             )
 
     async def approve_manual(
-        self, event: dict, *, approved_by: str, source: str
+        self, event: dict, *, approved_by: str | Actor, source: str
     ) -> str:
         async with self._coordination_lock:
             blocking_self_update = await self._store.get_active_self_update_for_node(
@@ -176,7 +179,7 @@ class DeployAttemptCoordinator(
                         orchestrator_attempt_id=orchestrator_attempt_id,
                         execution_mode="execute",
                         connection_generation=generation,
-                        approved_by=approved_by,
+                        approved_by=approved_by.name if isinstance(approved_by, Actor) else approved_by,
                     )
                     sent = "send_permit" in begun.get("todo", ()) and await self._send(
                         event["node_id"], generation, approval
@@ -266,7 +269,7 @@ class DeployAttemptCoordinator(
                 return
             except ValueError:
                 return
-            self._probe_context[probe_id] = ("auto", "system:auto", None)
+            self._probe_context[probe_id] = ("auto", AUTOMATIC, None)
             if not ("send_probe" in probe.get("todo", ()) and await self._send(
                 msg.node_id, generation, self._probe_message(probe)
             )):
@@ -353,6 +356,10 @@ class DeployAttemptCoordinator(
                 return
             attempt = result["attempt"]
             if source == "auto":
+                await self._history.append(
+                    AUTOMATIC, "automatic", attempt["deploy_id"], "started",
+                    node_id=attempt["node_id"],
+                )
                 permit = AcceptedDeployAttemptAck(
                     accepted=True,
                     requested_orchestrator_attempt_id=orchestrator_attempt_id,
@@ -371,7 +378,7 @@ class DeployAttemptCoordinator(
                     probe_id=attempt["probe_id"],
                     connection_generation=attempt["connection_generation"],
                     preflight_fingerprint=attempt["proposal_fingerprint"],
-                    approved_by=approved_by,
+                    approved_by=approved_by.name if isinstance(approved_by, Actor) else approved_by,
                 )
             sent = "send_permit" in result.get("todo", ()) and await self._send(
                 attempt["node_id"], attempt["connection_generation"], permit

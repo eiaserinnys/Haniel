@@ -46,6 +46,8 @@ _ATTEMPT_INSERT_COLUMNS = (
     "source",
     "execution_mode",
     "approved_by",
+    "approved_by_kind",
+    "approved_by_user_id",
     "probe_id",
     "connection_generation",
     "proposal_fingerprint",
