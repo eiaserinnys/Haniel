@@ -46,6 +46,7 @@ function App() {
   const [history, setHistory] = useState<Deploy[]>([]);
   const [pendingLoad, setPendingLoad] = useState<LoadState>(LOADING);
   const [historyLoad, setHistoryLoad] = useState<LoadState>(LOADING);
+  const [keyless, setKeyless] = useState(false);
   const [nodesLoad, setNodesLoad] = useState<LoadState>(LOADING);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const {
@@ -132,6 +133,7 @@ function App() {
     void api.fetchNodes()
       .then(r => {
         if (seq !== nodeSyncSeq.current) return;
+        setKeyless(r.keyless);
         setNodes(r.nodes);
         setNodesLoad({ status: 'ready' });
       })
@@ -393,6 +395,13 @@ function App() {
         onMenuToggle={handleMenuToggle}
       />
 
+      <div>
+        {keyless && (
+          <div role="alert" className="keyless-warning">
+            Anyone can approve updates and run service commands. Set AUTH_BEARER_TOKEN to restrict access.
+          </div>
+        )}
+      </div>
       <div className={sidebarVisible ? 'shell has-side' : 'shell'}>
         {sidebarVisible && <Sidebar page={page} setPage={setPage} {...navCounts} />}
         <main className="content scroll">

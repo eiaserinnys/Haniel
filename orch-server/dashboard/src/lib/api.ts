@@ -53,7 +53,7 @@ export function fetchPending(): Promise<{
   return request('/api/orch/pending');
 }
 
-export function fetchNodes(): Promise<{ nodes: OrchestratorNode[] }> {
+export function fetchNodes(): Promise<{ nodes: OrchestratorNode[]; keyless: boolean }> {
   return request('/api/orch/nodes');
 }
 
