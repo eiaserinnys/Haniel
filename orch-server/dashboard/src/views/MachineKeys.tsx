@@ -86,7 +86,7 @@ export function MachineKeys({ pushToast }: MachineKeysProps) {
         </div>
         {issued ? <div className="key-line">
           <strong>Save this key for {issued.machine} now. It appears only once.</strong>
-          <code>{issued.key}</code>
+          <code className="sel">{issued.key}</code>
           <button className="btn btn-primary" onClick={async () => {
             try {
               await navigator.clipboard.writeText(issued.key);
