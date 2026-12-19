@@ -81,6 +81,7 @@ slack:
   bot_token: ${secret:SLACK_BOT_TOKEN}
   app_token: ${secret:SLACK_APP_TOKEN}
   notify_user: U123456
+  notify_channel: C123456  # Optional private channel ID
   admin_user_ids:
     - U234567
 install:
@@ -94,7 +95,13 @@ install:
 
 `slack.admin_user_ids` lists additional users who can open the Haniel App Home
 dashboard and use its controls or approve an update. The list defaults to empty.
-The `slack.notify_user` recipient always has access.
+`slack.notify_user` is required and always has access. By default, Haniel sends
+notifications to this user by direct message.
+
+To share notifications, set `slack.notify_channel` to the ID of one private,
+Admins-only channel and invite the bot. All notifications then go to that channel.
+List each additional Admin in `slack.admin_user_ids`. Channel membership alone
+does not grant access to buttons. No additional Slack permissions are needed.
 
 References can occupy a whole value or be embedded in a string. They are
 supported in `webhooks[].url`, `slack.bot_token`, `slack.app_token`,
