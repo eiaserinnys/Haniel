@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import aiosqlite
 
+from . import change_history
+
 from .statechart.backfill import backfill_leaves
 from .statechart.inspection_notice import ensure_notice_schema
 
@@ -146,6 +148,8 @@ CANONICAL_COLUMNS = {
 }
 
 ATTEMPT_COLUMNS = {
+    "approved_by_kind": "TEXT",
+    "approved_by_user_id": "TEXT",
     "expected_budget_sec": "INTEGER",
     "terminal_stage": "TEXT",
     "terminal_reason": "TEXT",
@@ -246,6 +250,7 @@ async def initialize_attempt_schema(db: aiosqlite.Connection) -> None:
                WHERE lower(repo) = 'haniel' AND status IN ('pending', 'deploying')"""
         )
     await db.executescript(ATTEMPT_TABLES_SQL)
+    await db.executescript(change_history.SCHEMA)
     # 점검 필요 알림 원장(카드 #1260). 기동 보충은 backfill_leaves가 잠금을 켠 뒤에 돈다
     await ensure_notice_schema(db)
     await _migrate_retry_requirements(db)

@@ -11,6 +11,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+from .change_history import actor_for
 from .event_store import EventStore
 from .deploy_attempt_coordinator import PlanRejected
 from .hub import WebSocketHub
@@ -28,10 +29,31 @@ SERVICE_COMMAND_ACTIONS = SERVICE_SCOPED_COMMANDS | CONFIG_COMMANDS
 def create_api_routes(hub: WebSocketHub, store: EventStore) -> list[Route]:
     """Create REST API routes bound to the given hub and store."""
 
-    async def _approve_one(event: dict[str, Any], approved_by: str, source: str) -> str:
-        return await hub.deploy_coordinator.approve_manual(
-            event, approved_by=approved_by, source=source
-        )
+    async def _approve_one(event, request, body, source):
+        actor = actor_for(request)
+        action = "approve" if source == "manual_single" else "approve_all"
+        try:
+            attempt = await hub.deploy_coordinator.approve_manual(
+                event, approved_by=actor, source=source
+            )
+        except (PlanRejected, ValueError):
+            await hub.history.append(actor, action, event["deploy_id"], "failed",
+                                     node_id=event["node_id"], body=body)
+            raise
+        await hub.history.append(actor, action, event["deploy_id"], "approved",
+                                 node_id=event["node_id"], body=body)
+        return attempt
+
+    async def get_records(request: Request) -> JSONResponse:
+        query = request.query_params
+        try:
+            limit = int(query.get("limit", "50"))
+            if not 1 <= limit <= 500:
+                raise ValueError
+            rows = await hub.history.read(limit, query.get("before"), query.get("node_id"))
+        except (ValueError, OverflowError):
+            return JSONResponse({"error": "invalid limit or before"}, 400)
+        return JSONResponse({"records": rows})
 
     async def get_pending(request: Request) -> JSONResponse:
         """GET /api/orch/pending — list active deploys (pending + deploying).
@@ -131,10 +153,9 @@ def create_api_routes(hub: WebSocketHub, store: EventStore) -> list[Route]:
                 status_code=409,
             )
 
-        approved_by = body.get("approved_by", "dashboard")
         try:
             orchestrator_attempt_id = await _approve_one(
-                event, approved_by, "manual_single"
+                event, request, body, "manual_single"
             )
             await hub.supersede_pending(
                 event["node_id"], event["repo"], event["branch"]
@@ -181,6 +202,8 @@ def create_api_routes(hub: WebSocketHub, store: EventStore) -> list[Route]:
                 {"error": f"deploy is '{current['status']}', not pending"},
                 status_code=409,
             )
+        await hub.history.append(actor_for(request), "reject", deploy_id, "rejected",
+                                 node_id=event["node_id"], body=body)
         if event["is_self_update"]:
             postponed_until = datetime.now(timezone.utc) + timedelta(
                 seconds=hub.self_update_postpone_sec
@@ -218,6 +241,7 @@ def create_api_routes(hub: WebSocketHub, store: EventStore) -> list[Route]:
         If no pending deploys: returns
         {approved: [], failed: [], message: "no pending deploys"}.
         """
+        body = await request.json() if await request.body() else {}
         pending = await store.get_pending_deploys()
 
         if not pending:
@@ -256,6 +280,9 @@ def create_api_routes(hub: WebSocketHub, store: EventStore) -> list[Route]:
                 ev["node_id"], ev["repo"], ev["branch"]
             )
             auto_superseded.extend(superseded)
+            for old_id in superseded:
+                await hub.history.append(actor_for(request), "approve_all", old_id,
+                                         "superseded", node_id=ev["node_id"], body=body)
 
         approved: list[str] = []
         failed: list[dict[str, Any]] = []
@@ -265,13 +292,15 @@ def create_api_routes(hub: WebSocketHub, store: EventStore) -> list[Route]:
             deploy_id = event["deploy_id"]
             if await store.attempts.inspection_required(deploy_id):
                 # 실패 잠금이 선 요청은 일괄 승인에서 건너뛴다.
+                await hub.history.append(actor_for(request), "approve_all", deploy_id,
+                                         "skipped", node_id=event["node_id"], body=body)
                 needs_inspection.append(
                     {"deploy_id": deploy_id, "reason": INSPECTION_REQUIRED_TEXT}
                 )
                 continue
 
             try:
-                await _approve_one(event, "dashboard", "manual_batch")
+                await _approve_one(event, request, body, "manual_batch")
                 approved.append(deploy_id)
             except (PlanRejected, ValueError) as exc:
                 item: dict[str, Any] = {
@@ -367,12 +396,15 @@ def create_api_routes(hub: WebSocketHub, store: EventStore) -> list[Route]:
 
         # Track in-flight command for timeout/disconnect handling.
         await hub.register_pending_command(command_id, node_id, command_target, action)
+        await hub.history.append(actor_for(request), "service_command", command_target,
+                                 "sent", node_id=node_id, body=body, detail=action)
 
         return JSONResponse({"command_id": command_id, "status": "sent"})
 
     return [
         Route("/api/orch/pending", get_pending, methods=["GET"]),
         Route("/api/orch/nodes", get_nodes, methods=["GET"]),
+        Route("/api/orch/records", get_records, methods=["GET"]),
         Route("/api/orch/history", get_history, methods=["GET"]),
         Route("/api/orch/approve", approve_deploy, methods=["POST"]),
         Route("/api/orch/reject", reject_deploy, methods=["POST"]),

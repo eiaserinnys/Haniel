@@ -13,7 +13,7 @@ from contextlib import asynccontextmanager
 from typing import Literal
 from urllib.parse import unquote
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
@@ -21,6 +21,7 @@ from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from .api import create_api_routes
+from .change_history import APPROVE, READ, UNKNOWN, ChangeHistory, actor_for
 from .auth import AuthConfig, create_auth_routes
 from .event_store import EventStore
 from .hub import WebSocketHub
@@ -96,10 +97,18 @@ class AuthMiddleware:
     When auth_bearer_token is empty, all requests pass through (auth disabled).
     """
 
-    def __init__(self, app: ASGIApp, auth_bearer_token: str = "", auth_read_token: str = "") -> None:
+    def __init__(self, app: ASGIApp, auth_bearer_token: str = "", auth_read_token: str = "",
+                 history=None, auth_config=None) -> None:
+        self._history = history
+        self._auth_config = auth_config
         self._app = app
         self._auth_bearer_token = auth_bearer_token.encode()
         self._auth_read_token = auth_read_token.encode()
+
+    def _actor(self, scope, key):
+        if self._auth_config:
+            return self._auth_config.session_actor(Request(scope)) or key
+        return key
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http" or not self._auth_bearer_token:
@@ -120,13 +129,15 @@ class AuthMiddleware:
         if auth_value.startswith(b"Bearer "):
             token = auth_value[7:]
             if hmac.compare_digest(token, self._auth_bearer_token):
-                scope.setdefault("state", {})["key_scope"] = "approve"
+                scope.setdefault("state", {}).update(key_scope="approve", actor=self._actor(scope, APPROVE))
                 await self._app(scope, receive, send)
                 return
             if self._auth_read_token and hmac.compare_digest(token, self._auth_read_token):
                 if scope["method"] != "GET" or path not in {
                     "/api/orch/pending", "/api/orch/nodes", "/api/orch/history",
                 }:
+                    if self._history:
+                        await self._history.append(self._actor(scope, READ), "api", path, "refused", detail=scope["method"])
                     response = JSONResponse(
                         {"error": "Read key only allows GET on pending, nodes and history"},
                         status_code=403,
@@ -138,6 +149,8 @@ class AuthMiddleware:
                 return
 
         # Reject
+        if self._history:
+            await self._history.append(UNKNOWN, "api", path, "refused", detail=scope["method"])
         response = JSONResponse({"error": "unauthorized"}, status_code=401)
         await response(scope, receive, send)
 
@@ -157,6 +170,7 @@ class OrchestratorConfig(BaseModel):
     source_commit: str | None = None
     auth_bearer_token: str = ""  # dashboard auth token; empty = auth disabled
     auth_read_token: str = ""
+    history_retention_days: int = Field(default=365, gt=0)
     db_path: str = "orchestrator.db"
     host: str = "0.0.0.0"
     port: int = 9300
@@ -197,6 +211,9 @@ class OrchestratorServer:
             self._registry,
             self._store,
             config.token,
+            auth_read_token=config.auth_read_token,
+            history=ChangeHistory(self._store, config.history_retention_days,
+                                  (config.token, config.auth_bearer_token, config.auth_read_token)),
             push_service=self._push,
             auth_bearer_token=config.auth_bearer_token,
             command_timeout_sec=config.command_timeout_sec,
@@ -233,12 +250,33 @@ class OrchestratorServer:
     def build_app(self) -> Starlette:
         """Build the Starlette application with all routes."""
         api_routes = create_api_routes(self._hub, self._store)
-        api_routes.extend(machine_routes(self._hub, self._store, self._registry))
+        def audited_machine_route(route):
+            async def manage(request):
+                response = await route.endpoint(request)
+                if request.method == "POST" and response.status_code == 200:
+                    body = await request.json()
+                    if route.path.endswith("/shared"):
+                        await self._hub.history.append(
+                            actor_for(request), "shared_secret", "hub",
+                            "enabled" if body["enabled"] else "disabled",
+                        )
+                    else:
+                        await self._hub.history.append(
+                            actor_for(request), "machine_key", body["machine"],
+                            "removed" if route.path.endswith("/remove") else "issued",
+                            node_id=body["machine"],
+                        )
+                return response
+            return Route(route.path, manage, methods=route.methods)
+
+        api_routes.extend(audited_machine_route(route) for route in
+                          machine_routes(self._hub, self._store, self._registry))
+        auth_config = None
         auth_routes: list[Route] = []
         if self._config.auth_bearer_token:
             try:
                 auth_config = AuthConfig()
-                auth_routes = create_auth_routes(auth_config)
+                auth_routes = create_auth_routes(auth_config, self._hub.history)
             except (KeyError, ValueError) as e:
                 logger.warning(f"Auth routes disabled (missing env): {e}")
 
@@ -316,7 +354,8 @@ class OrchestratorServer:
         # Wrap with AuthMiddleware (pure ASGI — supports both HTTP and WebSocket passthrough)
         if self._config.auth_bearer_token:
             self._app = AuthMiddleware(  # type: ignore[assignment]
-                self._app, self._config.auth_bearer_token, self._config.auth_read_token
+                self._app, self._config.auth_bearer_token, self._config.auth_read_token,
+                self._hub.history, auth_config
             )
 
         return self._app
@@ -377,6 +416,7 @@ def create_app() -> Starlette:
         source_commit=_read_source_commit(pathlib.Path(__file__).resolve().parent.parent.parent),
         auth_bearer_token=os.environ.get("AUTH_BEARER_TOKEN", ""),
         auth_read_token=os.environ.get("AUTH_READ_TOKEN", ""),
+        history_retention_days=int(os.environ.get("ORCH_HISTORY_RETENTION_DAYS", "365")),
         db_path=os.environ.get("DB_PATH", "orchestrator.db"),
         host=os.environ.get("HOST", "0.0.0.0"),
         port=int(os.environ.get("PORT", "9300")),

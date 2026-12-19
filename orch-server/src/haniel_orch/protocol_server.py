@@ -12,6 +12,11 @@ from pydantic import BaseModel, Field, model_validator
 from .protocol_base import StrictMessage
 
 
+class ChangeRecordsAck(StrictMessage):
+    type: Literal["change_records_ack"] = "change_records_ack"
+    entry_ids: list[str]
+
+
 class DeployApproval(StrictMessage):
     """Server instructs node to proceed with deployment."""
 

@@ -470,7 +470,7 @@ class TestApproveDeploy:
         # Verify DB state
         event = await store.get_deploy_event("d1")
         assert event["status"] == "deploying"
-        assert event["approved_by"] == "dashboard"
+        assert event["approved_by"] == "No key"
 
     async def test_approve_node_disconnected(self, hub, store, routes):
         """Offline node approve: 503 + status revert to PENDING (no transient APPROVED leak).

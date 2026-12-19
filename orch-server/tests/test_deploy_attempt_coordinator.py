@@ -430,7 +430,7 @@ class TestAutoPermission:
             assert ack.requested_orchestrator_attempt_id == "auto-1"
             active = await store.attempts.get_active_attempts()
             assert active[0]["orchestrator_attempt_id"] == "auto-1"
-            assert active[0]["approved_by"] == "system:auto"
+            assert active[0]["approved_by"] == "Automatic update"
             assert (await store.get_deploy_event(probe.deploy_id))[
                 "status"
             ] == "deploying"

@@ -12,6 +12,8 @@ from typing import Any
 
 import aiosqlite
 
+from .change_history import Actor
+
 from .deploy_attempt_belief_store import DeployAttemptBeliefStore
 from .deploy_attempt_generation_store import DeployAttemptGenerationStore
 from .deploy_attempt_history import DeployAttemptHistory
@@ -152,7 +154,7 @@ class DeployAttemptStore(
         connection_generation: str,
         current_generation: str,
         source: str,
-        approved_by: str,
+        approved_by: str | Actor,
         deadline_at: str,
         node_protocol: int | None = None,
     ) -> dict[str, Any]:
@@ -196,7 +198,7 @@ class DeployAttemptStore(
         *,
         orchestrator_attempt_id: str,
         source: str,
-        approved_by: str,
+        approved_by: str | Actor,
         deadline_at: str,
         current_generation: str,
         node_protocol: int | None = None,
