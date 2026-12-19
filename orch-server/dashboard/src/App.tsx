@@ -418,6 +418,7 @@ function App() {
             )}
             {page === 'nodes' && (
               <NodesView
+                pushToast={pushToast}
                 nodes={nodes}
                 load={nodesLoad}
                 onRetry={retryNodes}
