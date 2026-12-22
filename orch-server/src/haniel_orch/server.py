@@ -21,6 +21,7 @@ from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from .api import create_api_routes
+from .audit_copy_sender import AuditCopySender, AuditCopyStore
 from .change_history import APPROVE, READ, UNKNOWN, ChangeHistory, actor_for
 from .auth import AuthConfig, create_auth_routes
 from .event_store import EventStore
@@ -211,6 +212,9 @@ class OrchestratorConfig(BaseModel):
     inspection_session_id: str | None = None
     inspection_webhook_url: str | None = None
     inspection_webhook_key: str | None = None
+    audit_copy_url: str = ""
+    audit_copy_client_id: str = ""
+    audit_copy_client_secret: str = ""
 
 
 class OrchestratorServer:
@@ -235,13 +239,22 @@ class OrchestratorServer:
             webhook_url=config.inspection_webhook_url,
             webhook_key=config.inspection_webhook_key,
         )
+        history = ChangeHistory(
+            self._store, config.history_retention_days,
+            (config.token, config.auth_bearer_token, config.auth_read_token,
+             config.audit_copy_client_secret),
+        )
+        self._audit_copy_store = AuditCopyStore(self._store)
+        self._audit_copy = AuditCopySender(
+            self._audit_copy_store, config.audit_copy_url, config.audit_copy_client_id,
+            config.audit_copy_client_secret,
+        )
         self._hub = WebSocketHub(
             self._registry,
             self._store,
             config.token,
             auth_read_token=config.auth_read_token,
-            history=ChangeHistory(self._store, config.history_retention_days,
-                                  (config.token, config.auth_bearer_token, config.auth_read_token)),
+            history=history,
             push_service=self._push,
             auth_bearer_token=config.auth_bearer_token,
             command_timeout_sec=config.command_timeout_sec,
@@ -360,19 +373,25 @@ class OrchestratorServer:
             logger.info(
                 f"Orchestrator started on {self._config.host}:{self._config.port}"
             )
-            yield
-            # shutdown
-            await self._hub.shutdown()
-            await self._push.close()
-            await self._store.close()
+            self._audit_copy.start()
+            try:
+                yield
+            finally:
+                await self._audit_copy.stop()
+                await self._hub.shutdown()
+                await self._push.close()
+                await self._store.close()
             logger.info("Orchestrator shut down")
 
         async def health(request: Request) -> JSONResponse:
-            return JSONResponse({
+            payload = {
                 "status": "ok",
                 "service": "haniel-orchestrator",
                 "source_commit": self._config.source_commit,
-            })
+            }
+            if self._audit_copy.configured:
+                payload["audit_copy"] = await self._audit_copy_store.audit_copy_status()
+            return JSONResponse(payload)
 
         self._app = Starlette(
             routes=[Route("/health", health)] + auth_routes + api_routes + ws_routes + dashboard_routes,
@@ -452,6 +471,9 @@ def create_app() -> Starlette:
         port=int(os.environ.get("PORT", "9300")),
         heartbeat_timeout=float(os.environ.get("HEARTBEAT_TIMEOUT", "90")),
         dashboard_dir=os.environ.get("DASHBOARD_DIR"),
+        audit_copy_url=os.environ.get("ORCH_AUDIT_COPY_URL", ""),
+        audit_copy_client_id=os.environ.get("ORCH_AUDIT_COPY_CLIENT_ID", ""),
+        audit_copy_client_secret=os.environ.get("ORCH_AUDIT_COPY_CLIENT_SECRET", ""),
         soulstream_url=os.environ.get("ORCH_SOULSTREAM_URL"),
         soulstream_token=os.environ.get("ORCH_SOULSTREAM_TOKEN"),
         inspection_session_id=os.environ.get("ORCH_INSPECTION_SESSION_ID"),
