@@ -64,7 +64,7 @@ async def test_batches_follow_insertion_order_and_acknowledge_only_200(history):
     assert batches[1][0] == {
         "entry_id": "0", "occurred_at": batches[1][0]["occurred_at"],
         "entry_type": "sign_in", "action": "sign_in", "result": "allowed",
-        "actor": {"kind": "google", "name": "Operator", "user_id": "user-id"},
+        "actor": {"kind": "google", "name": "Operator"},
         "reported_by": {"person": "Operator"}, "node_id": "node", "target": "hub",
     }
     assert batches[1][0]["occurred_at"] > batches[2][0]["occurred_at"]
@@ -91,7 +91,34 @@ async def test_network_retry_and_terminal_rejection(history, caplog):
     assert batches[0] == batches[1]
     assert batches[1][0]["entry_type"] == "refused"
     assert batches[1][0]["result"] == "refused"
-    assert "Soulstream rejected audit entry 'refusal'" in caplog.text
+    assert batches[1][0]["actor"]["user_id"] == "user-id"
+    assert "Soulstream rejected audit entry 'refusal': 'example'" in caplog.text
+
+
+async def test_copy_preserves_outcomes_with_bounded_detail(history):
+    history, copy_store = history
+    outcomes = [
+        ("shared_secret", "enabled"), ("shared_secret", "disabled"),
+        ("machine_key", "issued"), ("machine_key", "removed"),
+        ("approve_all", "superseded"),
+    ]
+    for action, outcome in outcomes:
+        detail = "x" * 512 if outcome == "superseded" else None
+        assert await history.append(ACTOR, action, "hub", outcome, detail=detail)
+
+    async def post(request):
+        entries = json.loads(request.content)["entries"]
+        assert [(row["action"], row["result"]) for row in entries] == [
+            (action, "allowed") for action, _ in outcomes
+        ]
+        assert [row["detail"] for row in entries] == [
+            "outcome=enabled", "outcome=disabled", "outcome=issued", "outcome=removed",
+            ("outcome=superseded: " + "x" * 512)[:512],
+        ]
+        return httpx.Response(200, json={"rejected": []})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(post)) as client:
+        assert await sender(copy_store).send_batch(client) == len(outcomes)
 
 
 async def test_retention_cannot_reuse_in_flight_rowid(history):
@@ -131,3 +158,37 @@ def test_hub_runs_without_any_one_setting(tmp_path, monkeypatch, missing):
             "status": "ok", "service": "haniel-orchestrator", "source_commit": None,
         }
         assert server._audit_copy._task is None
+
+
+def test_configured_copy_status_requires_authentication(tmp_path, monkeypatch):
+    async def no_send(self, client):
+        return 0
+
+    monkeypatch.setattr(AuditCopySender, "send_batch", no_send)
+    config = OrchestratorConfig(
+        token="test", db_path=str(tmp_path / "orch.db"),
+        auth_bearer_token="approve-test", **SETTINGS,
+    )
+    server = OrchestratorServer(config)
+    with TestClient(server.build_app()) as client:
+        assert client.get("/health").json() == {
+            "status": "ok", "service": "haniel-orchestrator", "source_commit": None,
+        }
+        path = "/api/orch/audit-copy/status"
+        assert client.get(path, headers={"Authorization": "Bearer approve-test"}).json() == {
+            "pending": 0, "last_success_at": None,
+        }
+        assert client.get(path).status_code == 401
+        assert client.get(path, headers={"Authorization": "Bearer approve-test"}).json() == {
+            "pending": 1, "last_success_at": None,
+        }
+
+
+def test_copy_configuration_whitespace_and_warnings(caplog):
+    assert not AuditCopySender(None, "   ", "client", "secret").configured
+    assert "configuration is incomplete" in caplog.text
+    caplog.clear()
+    assert AuditCopySender(None, " http://[::1]:3000 ", " client ", " secret ").configured
+    assert "non-loopback" not in caplog.text
+    assert AuditCopySender(None, "http://soulstream.example", "client", "secret").configured
+    assert "non-loopback" in caplog.text

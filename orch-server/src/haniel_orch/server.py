@@ -242,7 +242,7 @@ class OrchestratorServer:
         history = ChangeHistory(
             self._store, config.history_retention_days,
             (config.token, config.auth_bearer_token, config.auth_read_token,
-             config.audit_copy_client_secret),
+             config.audit_copy_client_secret.strip()),
         )
         self._audit_copy_store = AuditCopyStore(self._store)
         self._audit_copy = AuditCopySender(
@@ -384,14 +384,17 @@ class OrchestratorServer:
             logger.info("Orchestrator shut down")
 
         async def health(request: Request) -> JSONResponse:
-            payload = {
+            return JSONResponse({
                 "status": "ok",
                 "service": "haniel-orchestrator",
                 "source_commit": self._config.source_commit,
-            }
-            if self._audit_copy.configured:
-                payload["audit_copy"] = await self._audit_copy_store.audit_copy_status()
-            return JSONResponse(payload)
+            })
+
+        async def audit_copy_status(request: Request) -> JSONResponse:
+            return JSONResponse(await self._audit_copy_store.audit_copy_status())
+
+        if self._audit_copy.configured and self._config.auth_bearer_token:
+            api_routes.append(Route("/api/orch/audit-copy/status", audit_copy_status))
 
         self._app = Starlette(
             routes=[Route("/health", health)] + auth_routes + api_routes + ws_routes + dashboard_routes,

@@ -4,6 +4,8 @@ import asyncio
 import json
 import logging
 from datetime import UTC, datetime
+from ipaddress import ip_address
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -28,7 +30,7 @@ def _entry(row):
         outcome, "allowed"
     )
     actor = {"kind": row["actor_kind"], "name": row["actor_name"]}
-    if row["actor_id"] is not None:
+    if row["source"] != "machine" and row["actor_id"] is not None:
         actor["user_id"] = row["actor_id"]
     entry = {
         "entry_id": row["entry_id"],
@@ -41,9 +43,13 @@ def _entry(row):
     }
     if row["reported_by"]:
         entry["reported_by"] = json.loads(row["reported_by"])
-    for key in ("node_id", "detail"):
-        if row[key] is not None:
-            entry[key] = row[key]
+    if row["node_id"] is not None:
+        entry["node_id"] = row["node_id"]
+    detail = row["detail"]
+    if outcome in {"enabled", "disabled", "issued", "removed", "superseded"}:
+        detail = f"outcome={outcome}: {detail}" if detail else f"outcome={outcome}"
+    if detail is not None:
+        entry["detail"] = detail[:512]
     return entry
 
 
@@ -104,7 +110,18 @@ class AuditCopyStore:
 class AuditCopySender:
     def __init__(self, store: AuditCopyStore, url: str, client_id: str, secret: str):
         self._store = store
+        url, client_id, secret = url.strip(), client_id.strip(), secret.strip()
         self.configured = bool(url and client_id and secret)
+        if not self.configured and (url or client_id or secret):
+            logger.warning("Audit copy is disabled because its configuration is incomplete")
+        if self.configured and url.lower().startswith("http://"):
+            try:
+                host = urlsplit(url).hostname
+                loopback = host == "localhost" or ip_address(host).is_loopback
+            except ValueError:
+                loopback = False
+            if not loopback:
+                logger.warning("Audit copy uses HTTP for a non-loopback destination")
         self._url = f"{url.rstrip('/')}/api/audit/ingest"
         self._auth = httpx.BasicAuth(client_id, secret)
         self._task: asyncio.Task | None = None
@@ -159,6 +176,9 @@ class AuditCopySender:
         if not isinstance(rejected, list):
             raise ValueError("Invalid audit ingest response")
         for row in rejected:
-            logger.warning("Soulstream rejected audit entry %r", row["entry_id"])
+            logger.warning(
+                "Soulstream rejected audit entry %r: %r",
+                row.get("entry_id"), row.get("reason"),
+            )
         await self._store.acknowledge_audit_copy(rows[-1]["rowid"])
         return len(rows)
