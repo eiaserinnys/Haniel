@@ -27,6 +27,7 @@ PROTECTED_WRITERS = {
 
 # 정의 밖 저장의 쓰기. (파일, 표) -> 까닭
 OTHER_WRITES = {
+    ("audit_copy_sender.py", "audit_copy_checkpoint"): "감사 로그 복사 위치와 마지막 성공 시각. 배포 상태가 아니다",
     ("change_history.py", "change_records"): "변경 기록의 추가와 보관 기한 만료. 배포 상태를 바꾸지 않는다",
     ("machine_keys.py", "machine_keys"): "머신 인증 키와 마지막 접속 방식. 배포 상태가 아니다",
     ("machine_keys.py", "machine_policy"): "공유 비밀 허용 설정. 배포 상태가 아니다",

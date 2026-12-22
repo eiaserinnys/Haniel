@@ -21,6 +21,12 @@ CREATE TABLE IF NOT EXISTS change_records (
     UNIQUE(source, node_id, entry_id)
 );
 CREATE INDEX IF NOT EXISTS change_records_time ON change_records(at);
+CREATE TABLE IF NOT EXISTS audit_copy_checkpoint (
+    singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+    watermark INTEGER NOT NULL,
+    reserved_rowid INTEGER NOT NULL,
+    last_success_at TEXT
+);
 """
 
 
@@ -150,9 +156,14 @@ class ChangeHistory:
                 try:
                     await db.execute(
                         """INSERT INTO change_records
-                        (entry_id,at,node_id,source,actor_kind,actor_name,actor_id,
+                        (rowid,entry_id,at,node_id,source,actor_kind,actor_name,actor_id,
                          reported_approved_by,reported_by,action,target,outcome,detail)
-                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+                        VALUES (
+                            (SELECT MAX(COALESCE(MAX(rowid), 0), COALESCE(
+                                (SELECT reserved_rowid FROM audit_copy_checkpoint), 0
+                            )) + 1 FROM change_records),
+                            ?,?,?,?,?,?,?,?,?,?,?,?,?
+                        )
                         ON CONFLICT(source,node_id,entry_id) DO NOTHING""",
                         (
                             self._clean(entry_id, 512, machine_key, identifier=True)

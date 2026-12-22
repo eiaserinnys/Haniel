@@ -68,3 +68,20 @@ Replays are acknowledged again and stored once per machine.
 ```json
 {"type":"change_records_ack","entry_ids":["evt-1"]}
 ```
+
+## Copy hub history to Soulstream
+
+Set `ORCH_AUDIT_COPY_URL` to the Soulstream base URL and set
+`ORCH_AUDIT_COPY_CLIENT_ID` and `ORCH_AUDIT_COPY_CLIENT_SECRET` to the
+hub's registered OIDC web client credentials. Enable audit ingest for that
+client in Soulstream. The hub trims surrounding whitespace from all three
+settings and logs a warning for incomplete configuration or an HTTP
+destination outside loopback. Copying starts only when all three settings are set.
+
+When copying and hub API authentication are enabled, an approve bearer token
+can read `pending` and `last_success_at` at `GET /api/orch/audit-copy/status`.
+The timestamp records the last acknowledged batch. The hub retries failed
+requests and logs the ID and reason for entries Soulstream rejects.
+Existing hub and Soulstream retention still
+apply, so an outage longer than the retention window can leave expired
+records unavailable for copying.
