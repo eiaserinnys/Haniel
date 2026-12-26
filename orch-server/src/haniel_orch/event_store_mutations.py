@@ -10,7 +10,12 @@ import json
 from typing import Any
 import aiosqlite
 
-from .event_store_rows import close_probes, now_iso, row_to_dict
+from .event_store_rows import (
+    close_probes,
+    latest_canonical_deploy_id,
+    now_iso,
+    row_to_dict,
+)
 from .protocol import DeployStatus
 from .statechart import steps
 from .statechart.restore import NoTransition
@@ -53,16 +58,9 @@ async def supersede_pending_for_branch(
     branch: str,
 ) -> list[dict[str, Any]]:
     """Reject only pending canonicals older than the transaction-time latest."""
-    latest_cursor = await db.execute(
-        "SELECT deploy_id FROM deploy_events WHERE node_id = ? AND repo = ? "
-        "AND branch = ? AND deploy_id NOT LIKE 'attempt:%' "
-        "ORDER BY detected_at DESC, created_at DESC, deploy_id DESC LIMIT 1",
-        (node_id, repo, branch),
-    )
-    latest = await latest_cursor.fetchone()
-    if latest is None:
+    latest_id = await latest_canonical_deploy_id(db, node_id, repo, branch)
+    if latest_id is None:
         return []
-    latest_id = latest[0]
     cursor = await db.execute(
         "SELECT * FROM deploy_events WHERE node_id = ? AND repo = ? "
         "AND branch = ? AND status = ? AND deploy_id != ?",

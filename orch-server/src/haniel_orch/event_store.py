@@ -14,7 +14,12 @@ from .deploy_attempt_schema import initialize_attempt_schema
 from .deploy_attempt_store import DeployAttemptStore
 from .deploy_last_failure import last_failure
 from .event_store_lifecycle import EventStoreLifecycleMixin
-from .event_store_rows import close_probes, decode_deploy_row, now_iso
+from .event_store_rows import (
+    close_probes,
+    decode_deploy_row,
+    latest_canonical_deploy_id,
+    now_iso,
+)
 from .inspection_notice_store import InspectionNoticeStoreMixin
 from .protocol import DeployStatus, NodeDeployReport
 from .statechart import steps
@@ -133,16 +138,11 @@ class EventStore(EventStoreLifecycleMixin, InspectionNoticeStoreMixin):
                     apply_policy=apply_policy,
                 )
                 if inserted:
-                    latest_cursor = await self._db.execute(
-                        "SELECT deploy_id FROM deploy_events WHERE node_id = ? "
-                        "AND repo = ? AND branch = ? AND deploy_id NOT LIKE 'attempt:%' "
-                        "ORDER BY detected_at DESC, created_at DESC, deploy_id DESC LIMIT 1",
-                        (node_id, repo, branch),
+                    latest_id = await latest_canonical_deploy_id(
+                        self._db, node_id, repo, branch
                     )
-                    latest_row = await latest_cursor.fetchone()
-                    if latest_row is None:
+                    if latest_id is None:
                         raise RuntimeError("inserted canonical disappeared")
-                    latest_id = latest_row[0]
                     pending_cursor = await self._db.execute(
                         "SELECT deploy_id FROM deploy_events WHERE node_id = ? AND repo = ? "
                         "AND branch = ? AND status = ? AND deploy_id != ?",

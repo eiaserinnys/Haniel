@@ -11,6 +11,8 @@ import aiosqlite
 
 from .statechart.columns import LEAF_COLUMNS, TAG_ON
 
+INTERNAL_COLUMNS = LEAF_COLUMNS | frozenset({"is_baseline"})
+
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -59,8 +61,23 @@ def row_to_dict(cursor: aiosqlite.Cursor, row: tuple) -> dict[str, Any]:
     return {
         col[0]: val
         for col, val in zip(cursor.description, row)
-        if col[0] not in LEAF_COLUMNS
+        if col[0] not in INTERNAL_COLUMNS
     }
+
+
+async def latest_canonical_deploy_id(
+    db: aiosqlite.Connection, node_id: str, repo: str, branch: str
+) -> str | None:
+    cursor = await db.execute(
+        "SELECT deploy_id FROM deploy_events "
+        "WHERE node_id = ? AND repo = ? AND branch = ? "
+        "AND deploy_id NOT LIKE 'attempt:%' "
+        "AND is_baseline = 0 "
+        "ORDER BY detected_at DESC, created_at DESC, deploy_id DESC LIMIT 1",
+        (node_id, repo, branch),
+    )
+    row = await cursor.fetchone()
+    return None if row is None else row[0]
 
 
 def decode_deploy_row(cursor: aiosqlite.Cursor, row: tuple) -> dict[str, Any]:
