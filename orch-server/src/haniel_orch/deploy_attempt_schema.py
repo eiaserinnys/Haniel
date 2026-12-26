@@ -145,6 +145,7 @@ CANONICAL_COLUMNS = {
     "sm_belief": "TEXT",
     # 변경 알림이 실은 적용 방식(auto, approval). 옛 노드와 옛 줄은 NULL
     "apply_policy": "TEXT",
+    "is_baseline": "INTEGER NOT NULL DEFAULT 0",
 }
 
 ATTEMPT_COLUMNS = {
@@ -250,6 +251,26 @@ async def initialize_attempt_schema(db: aiosqlite.Connection) -> None:
                WHERE lower(repo) = 'haniel' AND status IN ('pending', 'deploying')"""
         )
     await db.executescript(ATTEMPT_TABLES_SQL)
+    if "is_baseline" in canonical_added:
+        await db.execute(
+            """UPDATE deploy_events SET is_baseline = 1
+               WHERE status = 'success'
+                 AND commits_json = '[]'
+                 AND affected_services_json = '[]'
+                 AND diff_stat IS NULL
+                 AND approved_by IS NULL
+                 AND duration_ms IS NULL
+                 AND detected_at = created_at
+                 AND created_at = updated_at
+                 AND NOT EXISTS (
+                     SELECT 1 FROM deploy_attempts a
+                     WHERE a.deploy_id = deploy_events.deploy_id
+                 )
+                 AND NOT EXISTS (
+                     SELECT 1 FROM node_deploy_attempts n
+                     WHERE n.deploy_id = deploy_events.deploy_id
+                 )"""
+        )
     await db.executescript(change_history.SCHEMA)
     # 점검 필요 알림 원장(카드 #1260). 기동 보충은 backfill_leaves가 잠금을 켠 뒤에 돈다
     await ensure_notice_schema(db)

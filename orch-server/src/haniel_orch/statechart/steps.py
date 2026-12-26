@@ -81,8 +81,9 @@ async def create_served_baseline(
     await db.execute(
         """INSERT OR IGNORE INTO deploy_events
            (deploy_id, node_id, repo, branch, status, sm_status, sm_belief, sm_lock, sm_tag,
-            commits_json, affected_services_json, detected_at, created_at, updated_at, target_head)
-           SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', '[]', ?, ?, ?, ?
+            commits_json, affected_services_json, detected_at, created_at, updated_at, target_head,
+            is_baseline)
+           SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', '[]', ?, ?, ?, ?, 1
            WHERE NOT EXISTS (
                SELECT 1 FROM deploy_events WHERE node_id = ? AND repo = ? AND status = 'success'
            )""",

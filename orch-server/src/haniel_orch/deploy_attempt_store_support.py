@@ -17,7 +17,12 @@ from .deploy_attempt_intake import (
     DEADLINE_LEASE,
     is_legacy,
 )
-from .event_store_rows import close_probes, now_iso, row_to_dict
+from .event_store_rows import (
+    close_probes,
+    latest_canonical_deploy_id,
+    now_iso,
+    row_to_dict,
+)
 from .protocol import DeployPlanProposal
 from .statechart import attempt_steps, steps
 from .statechart.columns import LOCK_ON
@@ -398,14 +403,10 @@ class DeployAttemptStoreSupport:
     async def _is_latest(self, event: dict[str, Any] | None) -> bool:
         if event is None:
             return False
-        cursor = await self._db.execute(
-            "SELECT deploy_id FROM deploy_events WHERE node_id = ? AND repo = ? "
-            "AND branch = ? AND deploy_id NOT LIKE 'attempt:%' "
-            "ORDER BY detected_at DESC, created_at DESC, deploy_id DESC LIMIT 1",
-            (event["node_id"], event["repo"], event["branch"]),
+        latest = await latest_canonical_deploy_id(
+            self._db, event["node_id"], event["repo"], event["branch"]
         )
-        row = await cursor.fetchone()
-        return row is not None and row[0] == event["deploy_id"]
+        return latest == event["deploy_id"]
 
     async def _has_active_branch(self, event: dict[str, Any]) -> bool:
         cursor = await self._db.execute(
